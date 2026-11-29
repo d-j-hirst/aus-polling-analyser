@@ -739,8 +739,9 @@ def format_points(response, packet, *, include_booth_context=True, require_tcp_c
             if follow_up:
                 seat_points.append(follow_up)
         return {'seats': [seat], 'text': block('In {seat:' + seat + '}:', seat_points + booth_points)}
-    summary = block('Key changes:', headlines)
-    if not developments and headlines == ['There were no significant changes to the forecast.']:
+    summary = block('Key changes:', commentary_format.limit_seat_headlines(headlines))
+    notes = commentary_format.additional_notes(packet)
+    if not developments and not notes and headlines == ['There were no significant changes to the forecast.']:
         summary = headlines[0]
     sections = []
     seen = set()
@@ -770,6 +771,8 @@ def format_points(response, packet, *, include_booth_context=True, require_tcp_c
             sections.append(district_section(seat, [], points))
     if len(summary) + sum(len(section['text']) for section in sections) > 9000:
         raise ValueError('Commentary exceeds output size limit')
+    if notes:
+        sections.append(notes)
     return {'summary': summary, 'developments': sections, 'insufficient_evidence': response['insufficient_evidence']}
 
 
@@ -869,6 +872,15 @@ class ResponseFailure(RuntimeError):
 def prompt_messages(packet, settings):
     """Use the same versioned instructions and evidence layout for sending and measuring a request."""
     version = settings.get('prompt_version', PROMPT_VERSION)
+    if version in BULLET_VERSIONS and packet.get('possible_booth_errors'):
+        # The formatter supplies these observations verbatim after the seat
+        # reports. Giving them to the writer as well can duplicate a warning
+        # in the headlines. Keep the original packet for validation and export.
+        packet = dict(packet)
+        del packet['possible_booth_errors']
+        if 'display_figures' in packet:
+            packet['display_figures'] = [r for r in packet['display_figures']
+                                         if r['quantity'] != 'probability of discrepancy-driven TCP correction']
     return prompt_layout.input_messages(packet, instructions(version), settings,
                                         include_local_win_order=version == 'live-changes-10' or version in BOOTH_CONTEXT_VERSIONS,
                                         include_booth_context=version in BOOTH_CONTEXT_VERSIONS,

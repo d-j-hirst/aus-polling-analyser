@@ -639,6 +639,7 @@ void Results2::Election::preload2022Vic(tinyxml2::XMLDocument const& input_candi
   const std::map<std::string, std::string> shortCodes = {
     {"The Australian Greens - Victoria", "GRN"},
     {"Australian Greens Victoria", "GRN"},
+    {"Victorian Socialists", "VS"},
     // The 2022 and 2026 ballots use different registered names for the
     // same party. Keep its first preferences identifiable in either replay.
     {"Pauline Hanson's One Nation", "ONP"},

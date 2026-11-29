@@ -8,6 +8,9 @@ The application reads the election's ranking settings and, for the Victorian
 2022 and 2026 elections, the prepared district evidence for reconciling the
 Labor–Liberal and Labor–Greens starting forecasts. [Victorian pre-count pairings](../../docs/victorian-precount-pairings.md)
 
+If the election's ranking settings file is missing, the simulation warns the
+operator, identifies the missing file and continues with the legacy preference count.
+
 ## Coverage and interpretation
 
 One **original-source view** records where the ballots initially cast for one
@@ -365,14 +368,28 @@ weighted by the projected number of One Nation voters in each district.
 The strength of this adjustment comes from the Victorian implementation,
 using federal counts already available before the SA election.
 
-If a draw gives Labor or Liberal an unusually low primary, the forecast first
-checks whether moving local preference flows towards their expected values can
-make room for more major-party primaries at the same district TPP. It can also
-redistribute Greens, One Nation and grouped Others primaries, with offsetting
-changes elsewhere in SA to preserve the statewide primary totals. Past weak
-support or a strong independent reduces the adjustment. This shapes the opening
-forecast and its betting-odds calibration. Incoming counts can take a party below
-its opening estimate. [Geographic flow and safeguard details](../../forecasts/2026vic/README.md#what-the-forecast-counts)
+Across all elections, a simulated district with an unusually low Labor or
+Coalition primary can accommodate more major-party first preferences if some
+local preference flows move back towards their expected values. The safeguard
+can also redistribute Greens, One Nation and grouped Others first preferences.
+It preserves the district TPP and balances the changes by turnout within each
+state or territory. A weak historical primary or a strong independent reduces
+the adjustment. This shapes the opening forecast and its betting-odds
+calibration. The live count can subsequently take a party below its opening
+estimate. [Opening forecast method](../../forecasts/2026vic/README.md#what-the-forecast-counts)
+
+Where preferences can exhaust, the safeguard uses the district and party
+exhaustion estimates from the same simulation draw. For example, 55% Labor TPP
+with ten exhausted ballots per hundred formal votes means 49.5 Labor votes.
+Moving a minor-party first preference to a finalist can increase the number of
+continuing ballots, so the safeguard recalculates how many votes Labor needs
+to keep its TPP. A district can offset another's change only to the extent
+that both finalists can still reach their estimated votes.
+
+The 2022 Victorian replay applies the safeguard to the forecast itself. Its
+preliminary calculation of the historical Labor–Greens pairing reference uses
+the original primary spread so that the safeguard does not also change the
+evidence used to calibrate it. [Victorian pairing reference](../../docs/victorian-precount-pairings.md)
 
 One observation is one district in one successful simulation iteration. The
 comparison log gives paired counts of how often the final pair or winner changes, the
@@ -578,6 +595,32 @@ For checks at fixed preference
 means, set `sample_uncertainty` to `false` and set
 `unknown_liberal_labor_first_probability` to 0 or 1 to use one advice direction.
 Both modes use the original simulated first preferences and TPP.
+
+## 2024 Queensland replay
+
+Queensland uses the same active ranked count as Victoria, with one LNP on
+the ballot and Queensland evidence for its rankings. The ECQ 2020 indicative
+counts supply two-candidate flows for original voters. Formal distributions
+also inform three-way exclusions, including ON transfers when KAP and both
+majors remain. The forecast package documents the source counts, card changes,
+uncertainties and reproduction command. [Queensland evidence](../../forecasts/2024qld/README.md#ranked-preferences)
+and [replay settings](2024qld.json).
+
+Schema version 2 adds the optional `additional_party_flows` setting. It places a named minor party in
+a major-party donor's ranking. Each row gives the donor, recipient, core
+opponent and fraction preferring the recipient to that opponent. An
+election-wide row supplies the starting share wherever that party stands.
+A district row for the same donor and recipient replaces that estimate.
+Existing relative rankings among the other parties are preserved.
+
+The optional election-wide `additional_party_flow_reductions` setting also uses schema version 2.
+Each row names a major-party `donor`, a minor-party `recipient`, and the opponents
+in `reduction_pp`. For example, `{"ALP": 13.1, "GRN": 7.4}` reduces the donor's
+generic support for the recipient by up to 13.1 percentage points against Labor
+and 7.4 against the Greens. For each opponent, the count moves the recipient
+down one place on a proportion of ballots that ranked them immediately ahead
+of that opponent. Both reductions use the same starting orders. District
+evidence that already places the recipient explicitly takes precedence.
 
 ## 2022 Victorian replay
 

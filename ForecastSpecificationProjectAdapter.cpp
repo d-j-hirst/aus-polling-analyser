@@ -37,6 +37,25 @@ namespace {
 	// Others. Recognise the exact saved and replacement layouts before moving
 	// poll columns or seat references. Custom lists may have different IDs.
 	using PartyLayout = std::array<int, 8>; // old index to new index, or -1 for Others
+	// A forecast may start publishing a previously grouped minor party during
+	// the count. Append its column only when the existing roster is an exact
+	// prefix and every new poll column was unused. Older reports carry their
+	// own party identities. No historical poll or seat reference is moved.
+	bool canAppendParties(PollingProject const& project, ForecastSpecification const& spec)
+	{
+		int const count = project.parties().count();
+		if (count < PartyCollection::NumMajorParties || spec.parties.size() <= size_t(count) ||
+			spec.parties.size() > PartyCollection::MaxParties) return false;
+		for (int i=0; i<int(spec.parties.size()); ++i) {
+			if (spec.parties[i].index != i) return false;
+			if (i<count && project.parties().viewByIndex(i).abbreviation != spec.parties[i].abbreviation)
+				return false;
+		}
+		for (auto const& [id,poll] : project.polls())
+			for (int i=count; i<int(spec.parties.size()); ++i)
+				if (poll.primary[i]!=Poll::NullValue) return false;
+		return true;
+	}
 	std::optional<PartyLayout> oldPartyLayout(PollingProject const& project, ForecastSpecification const& spec)
 	{
 		if (project.parties().count() != 8 || spec.parties.size() != 5) return {};
@@ -285,7 +304,8 @@ ForecastSpecificationProjectAdapter::apply(
 		}
 	};
 	auto const migration = oldPartyLayout(project, specification);
-	if (!migration)
+	bool const append = canAppendParties(project,specification);
+	if (!migration && !append)
 		requireCount("parties.csv", project.parties().count(), specification.parties.size());
 	requireCount("regions.csv", project.regions().count(),
 		specification.regions.size());
@@ -296,6 +316,13 @@ ForecastSpecificationProjectAdapter::apply(
 	requireCount("forecast.json.simulations", project.simulations().count(),
 		specification.simulations.size());
 	if (hasErrors(result.diagnostics)) return result;
+	if (append) {
+		while (project.parties().count() < int(specification.parties.size())) {
+			Party added;
+			added.colour = Party::createColour(106,86,112);
+			project.parties().add(added);
+		}
+	}
 	if (migration) {
 		importOldPartyTable(project, *migration, result.diagnostics);
 		if (hasErrors(result.diagnostics)) return result;
@@ -328,7 +355,7 @@ ForecastSpecificationProjectAdapter::apply(
 	// these maps exist, malformed input cannot leave a partially configured
 	// project.
 	project.setElectionName(specification.electionName);
-	bool simulationInputsChanged = migration.has_value();
+	bool simulationInputsChanged = migration.has_value() || append;
 	for (auto const& configured : specification.regions) {
 		auto& region = project.regions().access(
 			result.runtimeIds.regions.at(configured.id));

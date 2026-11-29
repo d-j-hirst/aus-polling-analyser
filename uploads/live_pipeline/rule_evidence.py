@@ -73,15 +73,22 @@ def booth_projection_after_preferences(old, new, seat, previous, current, ranked
     if not frequencies:
         return None, False
     pair = sorted(max(frequencies, key=frequencies.get).split('/'))
-    if len(set(pair)) != 2 or len(pair) != 2 or (seat, frozenset(pair)) in ranked_pairs:
-        # A ranked allocation for the whole category does not identify how
-        # its transfers split at this booth. The older booth TCP is a
-        # different calculation and cannot supply the missing ranked share.
+    if len(set(pair)) != 2 or len(pair) != 2:
         return None, False
     for party in pair:
         candidate = later.get('candidates', {}).get(party) or {}
         if not candidate.get('name') or candidate != earlier.get('candidates', {}).get(party):
             return None, False
+
+    if (seat, frozenset(pair)) in ranked_pairs:
+        # Only the earlier export can identify the booth's ranked benchmark.
+        # An archived category average cannot allocate a geographic correction
+        # to this venue, even if the finalists' names agree.
+        # A partial return, including one from a physical early voting
+        # centre, can cover just one batch of the venue's projected voters.
+        if new.get('expected_remaining_fp', 0) > .01:
+            return None, False
+        return ranked_tcp.primary_implication(reference_evidence, booth_key, old, pair, measured_fp), False
 
     benchmark = earlier_tcp.get((booth_key, frozenset(pair)))
     if not benchmark or not sum(benchmark.values()):
@@ -208,6 +215,8 @@ def booth_units(events):
                     after_fp_revision=bool(addition and event.get('rule_updated_tcp_after_fp_revision')),
                     counted_tcp={aliases.get(p,p):v for p,v in measured.items()} if addition else None,
                     rechecked=ledger == 'TCP' and compare.get('expectation_kind') == ranked_tcp.RECHECK_BASIS,
+                    fp_only=ledger == 'FP' and all(isinstance(b.get('tcp_votes_current'), dict)
+                                                   and not any(b['tcp_votes_current'].values()) for b in (old, new)),
                     tcp_estimates=event.get('rule_booth_tcp_estimates') if ledger == 'FP' else None))
     return by_seat
 
@@ -264,6 +273,11 @@ def pool(units, party):
             result[-1]['all_booths'] = all(not u['declaration'] for u in batch)
             result[-1]['tcp_estimates'] = {p: [sum(u['tcp_estimates'][p][i] * u['ballots'] for u in batch)
                                                 / ballots for i in (0, 1)] for p in estimates}
+        elif ledger == 'FP' and first:
+            # A ranked preference estimate may cover a whole vote type. Even
+            # without a booth TCP estimate, keep track of whether these FP
+            # counts came from different places than the measured TCP.
+            result[-1]['fp_only'] = all(u.get('fp_only') for u in batch)
     return result
 
 
@@ -557,7 +571,7 @@ def ordinary_transfer_comparison(earlier, current, locations, changed, pair, com
     return None
 
 
-def tcp_shares_at_other_locations(earlier, current, other_places, pair):
+def tcp_shares_at_other_locations(earlier, current, other_places, pair, ranked=False):
     """Pool vote counts across precisely the same places at both dates.
     Only directly identified booth projections qualify. Missing estimates
     at a place with votes would change the meaning of the comparison."""
@@ -566,7 +580,12 @@ def tcp_shares_at_other_locations(earlier, current, other_places, pair):
         totals = dict.fromkeys(pair, 0.)
         for key in other_places:
             booth = evidence.get('booths', {}).get(key, {})
-            projected = booth.get('tcp_votes_projected', {})
+            if ranked:
+                ordered = sorted(pair, key=int)
+                row = evidence.get('ranked_tcp_benchmarks', {}).get(key, {}).get('/'.join(ordered))
+                projected = ranked_tcp.benchmark_votes(row, ordered) or {}
+            else:
+                projected = booth.get('tcp_votes_projected', {})
             if set(pair) == projected.keys() and all(math.isfinite(v) and v >= 0 for v in projected.values()) and any(projected.values()):
                 for p in pair:
                     totals[p] += projected[p]
@@ -618,13 +637,11 @@ def tcp_update_context(earlier, current, events, ranked_pairs):
                            for e in (earlier, current)]
             if all(p in m for p in pair for m in adjustments):
                 row['shared_fp_change'] = {p:adjustments[1][p]-adjustments[0][p] for p in pair}
-        # A ranked matchup uses its own allocation, which can differ from
-        # the separately exported booth TCP projections.
-        if (seat, frozenset(pair)) not in ranked_pairs:
-            other_places = [key for key in locations[seat] if key not in changed[seat]]
-            elsewhere = tcp_shares_at_other_locations(earlier, current, other_places, pair)
-            if elsewhere:
-                row['elsewhere'] = elsewhere
+        other_places = [key for key in locations[seat] if key not in changed[seat]]
+        elsewhere = tcp_shares_at_other_locations(earlier, current, other_places, pair,
+                                                  (seat, frozenset(pair)) in ranked_pairs)
+        if elsewhere:
+            row['elsewhere'] = elsewhere
         if row:
             result[seat] = row
     return result

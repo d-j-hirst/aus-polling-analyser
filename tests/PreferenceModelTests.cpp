@@ -4,6 +4,7 @@
 #include "../LivePreferenceLearning.h"
 #include "../LiveStatewidePreferences.h"
 #include "../LiveFpTpp.h"
+#include "../LiveMinorCategory.h"
 #include "../json.h"
 
 #include <algorithm>
@@ -49,13 +50,16 @@ nlohmann::json syntheticConfiguration()
 	auto settings = configuration();
 	settings["districts"] = nlohmann::json::object();
 	settings.erase("sensitivity_tests");
+	// These synthetic elections have only the parties on their test ballot.
+	settings.erase("live_category_fp_party");
+	settings.erase("additional_party_flow_reductions");
 	return settings;
 }
 
 std::optional<Model> load(nlohmann::json const& settings)
 {
 	std::istringstream input(settings.dump());
-	return Model::load(input, roles, districts, flows);
+	return Model::load(input, roles, districts, flows, {{"VS", 8}});
 }
 
 Model model(bool sample)
@@ -147,6 +151,60 @@ void checkIndependentsReceivingGroupedOthers()
 	assert(close(others[2],swapped[3]) && close(others[3],swapped[2]));
 	auto classic = ranking->referencePairRates(0,ballot,{Labor,Liberal},true);
 	assert(close(classic.at(Others),.5));
+}
+
+void checkNamedRecipientReductions()
+{
+	constexpr int vs = 8;
+	std::array const ballot{Source{Labor,.25,1,1.8,1}, Source{Liberal,.20,3,1.4,0},
+		Source{Greens,.20,0,1.8,.82}, Source{OneNation,.12,4,1.2,.255},
+		Source{Independent,.06,2,1.8,.49}, Source{vs,.13,0,1.8,.81}, Source{Others,.04,2,1.4,.49}};
+	auto settings = syntheticConfiguration();
+	settings["districts"]["Preston"]["liberal_advice"] = "labor_first";
+	auto const generic = *load(settings);
+	settings["additional_party_flow_reductions"] = configuration().at("additional_party_flow_reductions");
+	auto const adjusted = *load(settings);
+	std::array const finalists{vs, Labor, Greens};
+	for (int opponent : {Labor, Greens, OneNation}) {
+		std::array const pair{vs, opponent};
+		auto const before = generic.referencePairRates(1, ballot, pair);
+		auto const after = adjusted.referencePairRates(1, ballot, pair);
+		double const reduction = opponent == Labor ? .131 : opponent == Greens ? .074 : 0.;
+		assert(close(before.at(Liberal) - after.at(Liberal), reduction));
+		for (auto [donor, rate] : before) if (donor != Liberal) assert(close(rate, after.at(donor)));
+	}
+	auto const oldThree = generic.referenceTransferRates(1, ballot, finalists).at(Liberal);
+	auto const newThree = adjusted.referenceTransferRates(1, ballot, finalists).at(Liberal);
+	assert(newThree[0] < oldThree[0] && newThree[1] > oldThree[1] && newThree[2] > oldThree[2]);
+	assert(close(std::accumulate(newThree.begin(), newThree.end(), 0.), 1.));
+	std::array const usualPair{Greens, Labor};
+	assert(close(generic.referencePairRates(1, ballot, usualPair).at(Liberal),
+		adjusted.referencePairRates(1, ballot, usualPair).at(Liberal)));
+	auto withoutVS = std::vector<Source>(ballot.begin(), ballot.end());
+	withoutVS.erase(withoutVS.begin() + 5);
+	assert(adjusted.referencePairRates(1, withoutVS, usualPair) == generic.referencePairRates(1, withoutVS, usualPair));
+
+	// Even if both requested reductions exceed the available ballots,
+	// transfers stay nonnegative and sum to one.
+	settings["additional_party_flow_reductions"][0]["reduction_pp"] = {{"ALP",100},{"GRN",100}};
+	auto const limited = load(settings)->referenceTransferRates(1, ballot, finalists).at(Liberal);
+	assert(std::ranges::all_of(limited, [](double value) { return value >= 0.; }));
+	assert(close(std::accumulate(limited.begin(), limited.end(), 0.), 1.));
+
+	// A latent Greens slot in the fitted rankings cannot trigger a change
+	// on a ballot without a Greens candidate. This also checks other donors.
+	settings["additional_party_flow_reductions"][0]["reduction_pp"] = {{"GRN",7.4}};
+	auto withoutGreens = std::vector<Source>(ballot.begin(), ballot.end());
+	withoutGreens.erase(withoutGreens.begin() + 2);
+	std::array const minorAgainstLabor{vs, Labor};
+	assert(load(settings)->referencePairRates(1, withoutGreens, minorAgainstLabor) ==
+		generic.referencePairRates(1, withoutGreens, minorAgainstLabor));
+
+	settings["additional_party_flow_reductions"][0]["reduction_pp"] = {{"ALP",-13.1}};
+	bool rejected = false;
+	try { load(settings); }
+	catch (std::invalid_argument const&) { rejected = true; }
+	assert(rejected);
 }
 
 void checkConfiguration()
@@ -871,14 +929,55 @@ void checkVictorianReplaySettings()
 	}
 }
 
+void checkQueenslandReplaySettings()
+{
+	// Use the actual Queensland party slots. The LNP is one party on the
+	// ballot, and the two different KAP comparisons have different donors.
+	constexpr int kap = 3, ind = 5;
+	constexpr Roles qld{Labor, Liberal, std::nullopt, Greens, OneNation, ind, EmergingIndependent, Others};
+	std::array const seats{District{"Mirani"}, District{"Cook"}, District{"Hill"}, District{"Hinchinbrook"},
+		District{"Traeger"}, District{"Noosa", "Sandy Bolton"}};
+	std::ifstream input("analysis/Preferences/2024qld.json");
+	auto const model = Model::load(input, qld, seats, {}, {{"LNP", Liberal}, {"KAP", kap}});
+	std::vector<Model::ReportFlow> const expectedFlows{{Greens,Labor,Liberal}, {OneNation,Labor,Liberal},
+		{Labor,Liberal,kap}, {OneNation,Liberal,kap}};
+	assert(model && model->isActive() && model->liveReportFlows() == expectedFlows);
+	std::array<Source, 5> ballot{{{Labor,.30,1,1.4,1.}, {Liberal,.29,3,1.4,0.},
+		{Greens,.14,0,1.8,.801}, {OneNation,.12,4,1.,.338}, {kap,.15,3,1.,.421}}};
+	auto rate = [&](int seat, int source, int target, int opponent) {
+		return model->referencePairRates(seat, ballot, {target, opponent}).at(source);
+	};
+	assert(std::abs(rate(0,Liberal,OneNation,Labor) - .761) < 1e-8);
+	assert(std::abs(rate(0,Labor,Liberal,OneNation) - .576) < 1e-8);
+	assert(close(rate(0,Liberal,Labor,Greens), .60));
+	assert(close(rate(0,OneNation,Labor,Liberal), .338) && close(rate(0,kap,Labor,Liberal), .421));
+	assert(close(rate(0,Liberal,kap,Labor), .83) && close(rate(0,Labor,kap,Liberal), .75));
+	assert(close(rate(1,Liberal,kap,Labor), .816) && close(rate(2,Labor,kap,Liberal), .840));
+	assert(close(rate(3,Labor,kap,Liberal), .777) && close(rate(4,Liberal,kap,Labor), .843));
+	for (int seat = 0; seat < int(seats.size()); ++seat) {
+		for (int seed = 0; seed < 12; ++seed) {
+			auto result = model->count(seat, ballot, .51, 0., model->drawElection(seed));
+			assert(result.status == Status::Compared && result.classic.maximumError < Tolerance);
+		}
+	}
+	// A statewide KAP setting must also work in contests where KAP is absent.
+	ballot[1].primary += ballot.back().primary;
+	ballot.back().primary = 0.;
+	assert(close(rate(0,Liberal,kap,Labor), .83));
+	std::span<Source const> const noKap(ballot.data(), ballot.size() - 1);
+	assert(close(model->referencePairRates(1, noKap, {Labor, Liberal}).at(Greens), .801));
+}
+
 void checkFederalPreferenceModes()
 {
+	constexpr int CentreAlliance = 5;
 	std::ifstream input("analysis/Preferences/2025fed.json");
 	assert(input);
 	auto settings = nlohmann::json::parse(input);
 	std::array const fedDistricts{District{"Forrest", "Sue Chapman", true},
 		District{"Ryan", {}, false}, District{"Menzies", {}, false}, District{"Blaxland"}, District{"Fisher"},
-		District{"Flinders"}, District{"Grey"}, District{"Hunter"}, District{"Maranoa"}, District{"Mayo"},
+		District{"Flinders"}, District{"Grey"}, District{"Hunter"}, District{"Maranoa"},
+		District{"Mayo", {}, false, {CentreAlliance}, District::NamedIncumbent{CentreAlliance, "Rebekha Sharkie"}},
 		District{"Monash"}, District{"Richmond"}, District{"Watson"}};
 	auto federalFlows = flows;
 	federalFlows[National].erase({OneNation, Labor});
@@ -888,6 +987,9 @@ void checkFederalPreferenceModes()
 	std::istringstream activeInput(settings.dump());
 	auto const active = Model::load(activeInput, roles, fedDistricts, federalFlows);
 	assert(active && active->isActive() && !active->isLiveTrial());
+	std::vector<Model::ReportFlow> const expectedFlows{
+		{Greens, Labor, Liberal}, {OneNation, Labor, Liberal}, {Liberal, Labor, Greens}};
+	assert(active->liveReportFlows() == expectedFlows);
 
 	settings["mode"] = "compare";
 	std::istringstream comparisonInput(settings.dump());
@@ -910,6 +1012,33 @@ void checkFederalPreferenceModes()
 		Source{Others, .068, 2, 1.4, .48}};
 	auto const oneNationOverLabor = active->referencePairRates(0, ballot, {OneNation, Labor});
 	assert(close(oneNationOverLabor.at(Liberal), .70) && close(oneNationOverLabor.at(National), .70));
+
+	// Mayo's 2022 count tracks each party's first-preference ballots to Sharkie
+	// or Liberal. Those measured splits supply the centre for a repeat pairing.
+	std::array const mayoBallot{
+		Source{Labor, .214, 1, 1.8, 1}, Source{Liberal, .258, 3, 1.4, 0},
+		Source{CentreAlliance, .274, 2, 1.4, .534}, Source{Greens, .130, 0, 1.8, .874},
+		Source{OneNation, .066, 4, 1.2, .262}, Source{Others, .058, 2, 1.4, .534}};
+	auto const sharkieOverLiberal = active->referencePairRates(9, mayoBallot, {CentreAlliance, Liberal});
+	assert(close(sharkieOverLiberal.at(Labor), 17040.0 / 21051));
+	assert(close(sharkieOverLiberal.at(Greens), 11189.0 / 13705));
+	assert(close(sharkieOverLiberal.at(OneNation), 2695.0 / 4775));
+
+	// The 2022 count does not measure either donor's flow against Labor.
+	// Both donors are closer to Sharkie, so the proximity rule supplies a
+	// higher estimate for the share of their voters who rank her above Labor.
+	assert(close(settings.at("independent_proximity_odds_multiplier").get<double>(), 2.5));
+	auto baselineSettings = settings;
+	baselineSettings["mode"] = "active";
+	baselineSettings.erase("independent_proximity_odds_multiplier");
+	std::istringstream baselineInput(baselineSettings.dump());
+	auto const baseline = Model::load(baselineInput, roles, fedDistricts, federalFlows);
+	assert(baseline);
+	auto const baselineOverLabor = baseline->referencePairRates(9, mayoBallot, {CentreAlliance, Labor});
+	auto const sharkieOverLabor = active->referencePairRates(9, mayoBallot, {CentreAlliance, Labor});
+	assert(sharkieOverLabor.at(Liberal) > baselineOverLabor.at(Liberal) + .10);
+	assert(sharkieOverLabor.at(OneNation) > baselineOverLabor.at(OneNation) + .10);
+
 	PreparedCountObservation const sample{
 		{{Labor,31.6/99.9},{Liberal,25.7/99.9},{Independent,42.6/99.9}},
 		{{Greens,1342},{OneNation,1258},{National,818},{Others,879}}, .0101};
@@ -1883,6 +2012,46 @@ void checkStatewidePreferenceDraws()
 	assert(close(S::estimate(inputs,ranking,draw,{{Greens,80}},calculated,revisedOpening).at(greensRow),83));
 }
 
+void checkMinorCategoryEvidence() {
+	using namespace LiveMinorCategory;
+	std::vector<LiveMinorCategory::District> seats(2);
+	seats[0][Day] = {100,1000};
+	seats[1][Day] = {200,1000};
+	assert(!estimate(seats,0,Postal));
+	seats[1][Postal] = {100,1000};
+	auto prior = estimate(seats,0,Postal);
+	assert(prior && *prior > .046 && *prior < .049);
+	seats[0][Postal] = {45,1500};
+	auto revised = estimate(seats,0,Postal);
+	assert(revised && close(*revised,(*prior+.03)/2));
+	std::map<int,double> uncounted{{0,40},{1,40},{8,20}};
+	apply(uncounted,{8,.10,.20},true);
+	assert(close(uncounted.at(8),10) && close(uncounted.at(0),45) && close(uncounted.at(1),45));
+
+	// The spread concerns differences between districts. The receiving
+	// district and categories without a comparable count cannot narrow it.
+	auto peers = contrasts(seats,0,Postal);
+	assert(peers.size()==1 && spreadRatio(peers,.3)==1.);
+	peers.assign(20,{-.5,.001});
+	assert(spreadRatio(peers,.3)<1.);
+	for (size_t i=0;i<peers.size();i+=2) peers[i].value=1.5;
+	assert(spreadRatio(peers,.3)>1.);
+
+	// Half the outstanding pool uses a peer comparison. If that half has a
+	// perfectly known share, its original 20% to 40% movement disappears,
+	// while the other half still moves. The 100 accepted votes are untouchable.
+	RemainingSpread partial{8,{{.5,.2,0.}},.5,.2};
+	std::map<int,double> fixed{{0,80},{8,20}}, mean{{0,160},{8,40}}, varied{{0,140},{8,60}};
+	partial.adjust(varied,mean,fixed);
+	assert(close(varied.at(8),50) && close(varied.at(0),150));
+	auto centre=mean;
+	partial.adjust(centre,mean,fixed);
+	assert(centre==mean);
+	auto complete=fixed;
+	partial.adjust(complete,fixed,fixed);
+	assert(complete==fixed);
+}
+
 void checkPartialTcpSourceMix() {
 	namespace F = LiveFpTpp;
 	// A tenth of this count has reported TCP. When the finalists' measured
@@ -1896,6 +2065,24 @@ void checkPartialTcpSourceMix() {
 	F::Shares const percentages{{Labor,30},{Liberal,50},{Greens,20}};
 	auto unchanged = F::project(partial,percentages,45,percentages,{{Greens,.75}},1000,45,55);
 	assert(unchanged && close(unchanged->measuredChange,0) && close(unchanged->laborPercent,45));
+
+	// Only a paired primary/TCP batch can teach the district about the
+	// remaining transfers. Matching the draw's expectations makes no change.
+	F::recordLocalTransfers(partial,fp,{{Labor,45},{Liberal,55}});
+	assert(partial.localTransfers.donors.empty());
+	F::recordLocalTransfers(partial,fp,{{Labor,450},{Liberal,550}});
+	assert(close(F::localOddsMultiplier(partial.localTransfers,{{Greens,.75}}),1));
+	// Change the observed flow to one half. The remaining vote moves in
+	// the same direction but less than the whole observed discrepancy.
+	F::District local;
+	F::recordLocalTransfers(local,fp,{{Labor,400},{Liberal,600}});
+	F::addBooth(local,fp,fp,{{Labor,400},{Liberal,600}});
+	double const odds = F::localOddsMultiplier(local.localTransfers,{{Greens,.75}});
+	assert(odds > 1./3. && odds < 1.);
+	auto withLocal = F::project(local,percentages,45,percentages,{{Greens,.75}},2000,400,600);
+	assert(withLocal && withLocal->laborPercent < 42.5 && withLocal->laborPercent > 40.);
+	auto finished = F::project(local,percentages,45,percentages,{{Greens,.75}},1000,400,600);
+	assert(finished && close(finished->laborPercent,40));
 
 	// Caulfield's early return at 21:40. Scaling 14,038 primaries to
 	// 2,471 ballots suggests 1,209 Liberal primaries, but Liberal has
@@ -2137,11 +2324,13 @@ int main()
 	checkIndependentsReceivingGroupedOthers();
 	checkLivePrimaryToTpp();
 	checkPartialTcpSourceMix();
+	checkMinorCategoryEvidence();
 	checkWarrandyteEarlyCount();
 	checkRestoredCroydonTppOrigins();
 	checkRecheckedTppOrigins();
 	checkBroadPreferenceMovement();
 	checkLiberalProxyForNationals();
+	checkNamedRecipientReductions();
 	checkConfiguration();
 	checkExtraCandidatesAgainstEnumeratedOrders();
 	checkClassicReconciliation();
@@ -2161,6 +2350,7 @@ int main()
 	checkLivePreferenceCountRevisions();
 	checkLivePreferenceCountConditioning();
 	checkVictorianReplaySettings();
+	checkQueenslandReplaySettings();
 	checkFederalPreferenceModes();
 	checkFederalPreferenceSettings();
 	checkJointThreeCandidateCount();

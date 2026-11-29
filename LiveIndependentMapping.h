@@ -70,6 +70,18 @@ inline std::optional<int> previousFpVotes(std::map<int, int> const& counts, int 
     return votes->second;
 }
 
+// The booth's previous FP share is both the starting point for uncounted
+// votes and the comparison for newly counted votes. Using the same ballot
+// identity and denominator prevents a returning independent's established
+// support being counted a second time as new support. The existing half-point
+// limits keep zero and unanimous results finite on the model's log-odds scale.
+inline std::optional<double> previousFpPercent(std::map<int,int> const& counts, int formal,
+    int ballotId, int independentOffset, std::set<int> const& returning) {
+    auto const votes = previousFpVotes(counts,ballotId,independentOffset,returning);
+    if (formal <= 0 || !votes) return std::nullopt;
+    return std::clamp(100. * *votes / formal,0.5,99.5);
+}
+
 // NamesBySeat contains only names explicitly assigned IND in sCandidateNames.
 // Each seat's candidate-count keys restrict the match to its own ballot, even
 // before any votes arrive. A future candidate absent from the current preload

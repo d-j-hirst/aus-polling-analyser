@@ -16,7 +16,8 @@ namespace {
 		static_assert(Guard::enabled("2022vic") && !Guard::enabled("2022vic", true));
 		static_assert(Guard::enabled("2026vic") && Guard::enabled("2026vic", true));
 		static_assert(Guard::enabled("2026sa") && Guard::enabled("2026sa", true));
-		static_assert(!Guard::enabled("2028fed"));
+		static_assert(Guard::enabled("2025fed") && Guard::enabled("2028fed"));
+		static_assert(Guard::enabled("2023nsw") && Guard::enabled("future-election", true));
 		auto near = [](double a, double b) { return std::abs(a-b) < 1e-9; };
 		assert(near(Guard::requestedIncrease(0.,30.,0.,9.),5.98695652173913));
 		assert(Guard::requestedIncrease(10.,30.,0.,9.) == 0.);
@@ -92,6 +93,67 @@ namespace {
 		Guard::adjustPreferences(districts);
 		Guard::adjustPrimaries(districts);
 		assert(near(districts[0].coalition,4.) && near(districts[0].sources[1].primary,36.));
+	}
+
+	void checkOptionalPreferenceSafeguard()
+	{
+		namespace Guard = MajorPrimarySafeguard;
+		auto near = [](double a, double b) { return std::abs(a-b) < 1e-9; };
+		// Reuse the source rates drawn by the opening forecast, including
+		// its district history correction. All counts are per 100 formal votes.
+		std::map<int,double> const formal{{0,40.},{1,40.},{2,5.},{3,15.}};
+		for (double exhaust : {0.,.1,.5,.9,1.}) {
+			std::map<int,double> rates{{2,.6},{3,.2}};
+			Guard::matchDistrictExhaustion(rates,formal,exhaust);
+			assert(rates[2] >= rates[3] && rates[2] <= 1. && rates[3] >= 0.);
+			auto continuing = formal;
+			double const labor = Guard::continuingLaborVotes(continuing,55.,rates);
+			assert(near(continuing[2]+continuing[3],20.*(1.-exhaust)));
+			assert(near(labor,.55*(100.-20.*exhaust)) && continuing[0] == formal.at(0));
+		}
+		Guard::District weak, strong;
+		weak.turnout = 1000.; weak.labor = 4.; weak.coalition = 76.; weak.laborNeed = 2.;
+		strong.turnout = 2000.; strong.labor = strong.coalition = 40.;
+		weak.sources[0] = {20.,.4,.2,.4}; strong.sources[0] = {20.,.2,.4,.2};
+		weak.sources[0].continuing = strong.sources[0].continuing = .5;
+		weak.continuingDonorVotes = strong.continuingDonorVotes = 10.;
+		auto tpp = [](Guard::District const& seat) {
+			auto const& source = seat.sources[0];
+			double const continuing = source.primary*source.continuing;
+			return 100.*(seat.labor+continuing*source.fitted)/(seat.labor+seat.coalition+continuing);
+		};
+		weak.laborTpp = tpp(weak); strong.laborTpp = tpp(strong);
+		// Moving preferences uses ten continuing donors. The Labor gain of
+		// two FP points is offset by one point in a seat with twice the turnout.
+		std::vector districts{weak,strong};
+		Guard::adjustPreferences(districts);
+		assert(near(districts[0].labor,6.) && near(districts[0].sources[0].fitted,.2));
+		assert(near(districts[1].labor,39.) && near(districts[1].sources[0].fitted,.3));
+		assert(near(tpp(districts[0]),weak.laborTpp) && near(tpp(districts[1]),strong.laborTpp));
+
+		// Without a preference exchange, converting minor FP also increases
+		// the number of continuing votes. Preserve TPP on the new denominator.
+		strong.sources[0].centre = strong.sources[0].rate;
+		districts = {weak,strong};
+		Guard::adjustPreferences(districts);
+		Guard::adjustPrimaries(districts);
+		assert(districts[0].labor > weak.labor && districts[0].labor <= 6.);
+		assert(near(tpp(districts[0]),weak.laborTpp));
+		auto const& receiver = districts[1];
+		double const donors = receiver.sources[0].primary*receiver.sources[0].continuing;
+		double const laborTransfers = receiver.laborTpp*.01*(receiver.labor+receiver.coalition+donors)-receiver.labor;
+		assert(laborTransfers >= 0. && laborTransfers <= donors);
+		assert(near(districts[0].labor+2.*districts[1].labor,84.));
+		assert(near(districts[0].sources[0].primary+2.*districts[1].sources[0].primary,60.));
+
+		// In a receiving district where every donor exhausts, there can be
+		// no compensating change in preference flow to rescue its TPP.
+		strong.sources[0].continuing = 0.; strong.continuingDonorVotes = 0.;
+		strong.laborTpp = tpp(strong);
+		districts = {weak,strong};
+		Guard::adjustPreferences(districts);
+		Guard::adjustPrimaries(districts);
+		assert(near(districts[0].labor,4.) && near(districts[1].labor,40.));
 	}
 
 	void checkLocalOneNationPreferences()
@@ -370,6 +432,7 @@ namespace {
 int main()
 {
 	checkJointMajorPrimarySafeguard();
+	checkOptionalPreferenceSafeguard();
 	checkLocalOneNationPreferences();
 	checkVictorianPairingCentres();
 	assert(!canAttractTacticalPreferences(OthersIndex, 2));

@@ -863,6 +863,15 @@ nlohmann::json LiveV2::Election::tppIntegrationDiagnostic() const
 		{"category_departure_sd_multiplier", LiveTppComposition::CategoryDepartureSdMultiplier},
 		{"scale", "25_times_log_odds"}, {"observation_count", update.steps.size()}};
 	result.update(tppConversionDiagnostic());
+	auto const& reversion = categoryReversionEvidence;
+	result["category_swing_prior"] = {
+		{"ordinary_weighted_ballots",reversion.ordinaryBallots},
+		{"ordinary_difference_pp",reversion.ordinaryBallots > 0 ?
+		    json(reversion.weightedOrdinaryDifference/reversion.ordinaryBallots) : json(nullptr)},
+		{"projected_ordinary_difference_pp",reversion.projectedOrdinaryPp()},
+		{"outstanding_ordinary_voters",reversion.outstanding},
+		{"early_postal_baseline_pp_at_50",reversion.baselinePp()},
+		{"early_postal_baseline_transformed",reversion.prior(LiveCategoryReversion::Group::Early)}};
 	// These factors are calibrated solely from matched current FP/TPP accounts,
 	// before conditioning seats. Export the source accounts so prior disagreement
 	// can be distinguished from an actual held-out conversion residual.
@@ -873,12 +882,16 @@ nlohmann::json LiveV2::Election::tppIntegrationDiagnostic() const
 		matched.push_back({{"seat", seats[s].name}, {"locations", a.locations},
 			{"preference_votes", a.pool}, {"expected_alp_preferences", a.expected},
 			{"observed_alp_preferences", a.observed}, {"total_mismatch", a.mismatch},
-			{"group_votes", a.groups}});
+			{"group_votes", a.groups}, {"matched_independent_ballots_before_weighting",a.rawIndependentBallots}});
 	}
 	result["matched_transfer_calibration"] = {{"districts", std::move(matched)},
 		{"district_flow_sd_pp", LivePartyConversion::CalibrationDistrictFlowSd},
 		{"other_flow_sd_pp", LivePartyConversion::CalibrationOtherFlowSd},
 		{"transfer_variance_floor", LivePartyConversion::TransferVarianceFloor},
+		{"independent_matched_ballots", tppTransferCalibration->independentBallots},
+		{"independent_half_weight_ballots", LivePartyConversion::IndependentHalfWeightBallots},
+		{"independent_safeguard_method", "within_district_ballot_variance"},
+		{"untapered_independent_error_pp", tppTransferCalibration->untaperedIndependentMean*LiveTppComposition::IndependentTransferFlowSd},
 		{"factor_mean", tppTransferCalibration->factors.mean},
 		{"factor_covariance", tppTransferCalibration->factors.covariance}};
 	result["greens_transfer_error_pp"] = tppTransferCalibration->factors.mean[0]*LiveTppComposition::GreensTransferFlowSd;
@@ -1248,6 +1261,7 @@ nlohmann::json LiveV2::Election::getDiagnosticSnapshot() const
 			seat.fpBoothTypeSensitivity, parties, &boothTypeCategoryName);
 		seatJson["nationals_proportion"] = optionalNumber(seat.nationalsProportion);
 		seatJson["node"] = serializeNode(seat.node, parties);
+		auto rankedBenchmarks = rankedBoothBenchmarks(size_t(&seat-seats.data()),seatJson);
 		std::map<int,json> coalitionBenchmarks;
 		if (coalitionTcpDistricts) {
 			auto found = coalitionTcpDistricts->find(tppProjectSeatIndices.at(&seat-seats.data()));
@@ -1285,6 +1299,8 @@ nlohmann::json LiveV2::Election::getDiagnosticSnapshot() const
 				}
 			}
 			json boothJson;
+			if (auto found = rankedBenchmarks.find(boothIndex); found != rankedBenchmarks.end())
+				boothJson["ranked_tcp_benchmarks"] = std::move(found->second);
 			if (auto found = coalitionBenchmarks.find(boothIndex); found != coalitionBenchmarks.end())
 				boothJson["pending_coalition_tcp"] = found->second;
 			if (fpIntegration) {

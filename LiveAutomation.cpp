@@ -532,6 +532,35 @@ void Session::recoverHandoffs() {
     if (!attempted.empty()) ledger["last_attempt_source"] = attempted;
     if (!latest.empty() && latest == attempted) ledger["last_forecast_error"] = "";
 }
+
+// An upload-paced replay cannot deliver its next capture until the current
+// one succeeds. On an operator's explicit resume, put only the newest failed
+// capture back in the queue. Handoff recovery has already recognised any
+// finished packages, including ones that reached disk just before a crash.
+static void requeueFailedReplayCapture(json& ledger) {
+    auto const latest = ledger.value("latest_accepted", "");
+    if (ledger.contains("in_flight") || latest != ledger.value("last_attempt_source", "") ||
+        latest <= ledger.value("latest_forecast", "")) return;
+
+    std::string previousAttempt = ledger.value("latest_forecast", "");
+    json* failed = nullptr;
+    for (auto& record : ledger.at("captures")) {
+        if (record.value("forecast", "") != "failed") continue;
+        auto time = record.at("source_time").get<std::string>();
+        if (time == latest) failed = &record;
+        else if (time < latest) previousAttempt = std::max(previousAttempt,time);
+    }
+    if (!failed) return;
+    // Keep the failed ID and reason for inspection. Reservation assigns a
+    // fresh ID, so a retry cannot overwrite files from the first attempt.
+    (*failed)["failed_attempts"].push_back({{"forecast_id",failed->at("forecast_id")},
+        {"message",failed->value("forecast_message","")}});
+    failed->erase("forecast");
+    failed->erase("forecast_id");
+    failed->erase("forecast_message");
+    ledger["last_attempt_source"] = previousAttempt;
+}
+
 void Session::arm(std::optional<std::string> revision, bool acknowledgeChange, bool monitor) {
     // Acquire ownership before recovering a completion or changing the ledger.
     // Another GUI process may already be operating on the same saved project.
@@ -560,6 +589,7 @@ void Session::arm(std::optional<std::string> revision, bool acknowledgeChange, b
     // Older sessions used this flag to repeat the latest forecast after an
     // input edit. A revision applies from the next distinct feed observation.
     ledger.erase("needs_forecast");
+    if (acknowledgeChange && settings.at("kind") == "replay") requeueFailedReplayCapture(ledger);
     settings.erase("input_revision");
     if (ledger.contains("input_revision")) settings["input_revision"] = ledger.at("input_revision");
     atomicJson(folder/"run.json",settings);

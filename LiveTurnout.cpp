@@ -223,11 +223,18 @@ void Prepared::revise(unsigned long long seed, std::vector<Projection>& projecte
     }
 }
 
+std::shared_ptr<Prepared const> Prepared::withBorrowedSpreads(std::vector<LiveMinorCategory::RemainingSpread> rules) const {
+    auto prepared=std::make_shared<Prepared>(*this);
+    prepared->borrowedSpreads=std::make_shared<std::vector<LiveMinorCategory::RemainingSpread> const>(std::move(rules));
+    return prepared;
+}
+
 Projected Prepared::vary(LiveData::CountKind kind, std::size_t seat,
     Projected const& sampled, std::map<int, double> const& changes) const {
     if (composition->seats.at(seat).finalised) return mean(kind,seat);
     return LiveTurnoutMath::varySampledRemaining(sampled, mean(kind, seat), counted(kind, seat),
-        changes, kind == LiveData::CountKind::Fp);
+        changes, kind == LiveData::CountKind::Fp,
+        kind==LiveData::CountKind::Fp && borrowedSpreads ? &borrowedSpreads->at(seat) : nullptr);
 }
 Projected const& Prepared::mean(LiveData::CountKind kind, std::size_t seat) const {
     auto const& s = composition->seats.at(seat);

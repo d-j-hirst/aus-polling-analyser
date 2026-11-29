@@ -3,6 +3,7 @@
 #include "LiveData.h"
 #include "TurnoutModelIO.h"
 #include "LiveCountRevisions.h"
+#include "LiveMinorCategory.h"
 
 #include <memory>
 
@@ -47,6 +48,7 @@ public:
     // revisions have a separate prepared response for already reported votes.
     std::shared_ptr<Prepared const> withComposition(std::vector<UnitComposition> const& units,
         std::vector<SeatComposition> const& seats) const;
+    std::shared_ptr<Prepared const> withBorrowedSpreads(std::vector<LiveMinorCategory::RemainingSpread> rules) const;
     double fpTarget(std::size_t booth) const;
     std::vector<Projection> draw(unsigned long long seed) const;
     // Applied after ordinary composition variation and preference-only
@@ -105,5 +107,6 @@ private:
     };
     std::shared_ptr<Counts const> counts;
     std::shared_ptr<Composition const> composition;
+    std::shared_ptr<std::vector<LiveMinorCategory::RemainingSpread> const> borrowedSpreads;
 };
 }

@@ -114,6 +114,33 @@ inline Shares normalize(Shares shares) {
     return shares;
 }
 
+// The district fit names the better-known candidates and pools everyone else.
+// Restore the actual ballot before interpreting a postal or early batch. Keep
+// the less well-known candidates in their existing proportions within the pool.
+// If their whole opening share was zero, divide the fitted pool equally among
+// those actually on the ballot. An empty group has no candidate to allocate to.
+inline Shares ballotContext(Shares const& original, std::map<int,size_t> const& named,
+    std::vector<double> const& fitted) {
+    Shares context;
+    double pool = 0.;
+    size_t members = 0;
+    for (auto [id,p] : original) if (!named.contains(id)) {
+        pool += p;
+        ++members;
+    }
+    double allocated = 0.;
+    for (auto [id,p] : original) {
+        auto party = named.find(id);
+        context[id] = party != named.end() ? fitted.at(party->second)
+            : fitted.back() * (pool > 0. ? p/pool : 1./double(members));
+        allocated += context[id];
+    }
+    // If all fitted mass belongs to groups missing from this particular
+    // service, only its original ballot provides an identifiable allocation.
+    if (allocated == 0.) return original;
+    return normalize(std::move(context));
+}
+
 inline Shares composition(LivePartialCount::Counts const& counted, Shares const& context,
     double expected, Category category, Shares const& observedOffsets = {}, Shares const& variation = {}) {
     double n = LivePartialCount::total(counted);
@@ -246,11 +273,9 @@ inline FpEvidence aggregate(std::vector<FpEvidence> const& children, double expe
 }
 
 // Collect the evidence allowed to train the background for an incremental
-// service's uncounted voters. Completed booth-style FP accounts supply both
-// movement and current candidate counts. Accounts receiving FP in batches do
-// neither: their own observed composition is blended into the background later.
-// This also excludes completed WA mixed early places from this particular pool;
-// their actual votes still contribute fully to the forecast elsewhere.
+// service's uncounted voters. Election-day booths supply both movement and
+// current candidate counts. Standalone early centres and incremental services
+// inform their own categories separately. Their votes remain fully counted.
 //
 // movementSources retain EVERY account's expected size, so excluding a source
 // cannot make the remaining sparse evidence appear to cover the whole district.
@@ -264,8 +289,8 @@ struct BackgroundFpSources {
     LivePartialCount::Counts currentVotes;
 
     void add(FpEvidence evidence, LivePartialCount::Counts const& current,
-        bool receivesFpBatches) {
-        if (receivesFpBatches) {
+        bool excludeFromOrdinary) {
+        if (excludeFromOrdinary) {
             evidence.confidence = 0;
             // Candidate-specific pooling weights, if supplied, must not bypass
             // the same exclusion. The ordinary collection usually has none.

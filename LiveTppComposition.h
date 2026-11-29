@@ -837,4 +837,11 @@ inline Account centre(Vector const& shares, Vector const& amounts, double totalS
     result.seatLoading = derivative(totalShare)/slope;
     return result;
 }
+// Category contrasts are measured relative to ordinary voting. Observation
+// rows express them relative to the district average. Shift the district
+// centre by its weighted category mix so an ordinary booth keeps its starting
+// expectation and each other category receives exactly its own contrast.
+inline double districtCategoryShift(Account const& account, Vector const& contrasts) {
+    return dot(account.contrastWeights,contrasts)/account.seatLoading;
+}
 } // namespace LiveTppComposition

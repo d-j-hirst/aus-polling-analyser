@@ -20,11 +20,41 @@ APPROXIMATE_TCP_SHARE = ('observed TCP share versus approximate booth estimate f
 RECHECKED_TCP_SHARE = 'observed TCP share versus the earlier preference rates applied to the rechecked FP tally'
 
 
+def limit_seat_headlines(headlines):
+    """Keep the first ten Key changes bullets naming seats or their candidates.
+
+    Count bullets in the writer's existing order. A comparison involving two
+    districts occupies one place. Statewide party movements have no district
+    reference and can appear anywhere in the list, even after the tenth seat.
+    """
+    selected = []
+    seat_bullets = 0
+    for headline in headlines:
+        if re.search(r'\{(?:seat|candidate):[^{}]+\}', headline):
+            if seat_bullets >= 10:
+                continue
+            seat_bullets += 1
+        selected.append(headline)
+    return selected
+
+
 def decimal(value, signed=False):
     value = round(value, 1)
     if value == 0:
         value = 0.0
     return format(value, '+.1f' if signed else '.1f')
+
+
+def additional_notes(packet, count_notes=()):
+    """Collect supplementary observations in a final, optional Highlights section."""
+    points = list(count_notes)
+    for warning in packet.get('possible_booth_errors', ()):
+        seat, booth = warning['seat'], warning['booth']
+        confidence = decimal(warning['confidencePercent'])
+        points.append(f'In {{seat:{seat}}}, the reported preference split at {booth} looks unusual. '
+                      f'The model applies a correction in **{confidence}%** of simulations.')
+    if points:
+        return {'seats': [], 'text': '\n- '.join(['Additional notes:', *points])}
 
 
 def entities(packet):
@@ -212,6 +242,18 @@ def booth_figures(event):
     for party, value in sorted(event.get('fp_share_minus_previous_expectation_pp', {}).items()):
         rows.append({'seat': event.get('seat'), 'booth': event['record'], 'quantity': 'FP share minus previous booth expectation',
                      'candidate': '{candidate:'+event['seat']+':'+party+'}', **expectation_difference_fields(value)})
+    implied = event.get('ranked_fp_implied_tcp')
+    if implied:
+        # A single finalist describes both complementary shares. Label this
+        # explicitly as an estimate from FP so it cannot be read as a TCP return.
+        first, second = sorted(implied, key=int)
+        pair = ['{candidate:'+event['seat']+':'+p+'}' for p in (first, second)]
+        before, after = implied[first]
+        difference = expectation_difference_fields(after-before)
+        rows.append({'seat': event['seat'], 'booth': event['record'], 'pair': pair,
+                     'quantity': 'first finalist booth TCP implied by new FP at earlier ranked rates',
+                     'value': decimal(after)+'%', 'expected_share': decimal(before)+'%',
+                     'magnitude': difference['magnitude'], 'direction': difference['direction']})
     rows.extend(tcp_comparison_figures(event))
     if 'replacement_tcp_votes' in event and not (event.get('tcp_against_previous_forecast') or {}).get('available'):
         rows.append({'seat': event['seat'], 'booth': event['record'], 'quantity': 'size of counted replacement pairing',

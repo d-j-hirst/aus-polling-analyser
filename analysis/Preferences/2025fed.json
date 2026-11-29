@@ -1,9 +1,11 @@
 {
   "mode": "active",
-  "model_version": "fed2025-aec-3cp-preference-trial-1",
+  "model_version": "fed2025-aec-3cp-preference-trial-3",
   "schema_version": 1,
   "sample_uncertainty": true,
+  "live_report_flows": [["GRN", "ALP", "LIB"], ["ON", "ALP", "LIB"], ["LIB", "ALP", "GRN"]],
   "unknown_liberal_labor_first_probability": 0.5,
+  "independent_proximity_odds_multiplier": 2.5,
   "generic_concentrations": [
     23.999999999999996,
     9.666666666666666
@@ -203,7 +205,18 @@
       "live_trial": true
     },
     "Mayo": {
-      "live_trial": true
+      "live_trial": true,
+      "incumbent_pair_history": {
+        "name": "Rebekha Sharkie",
+        "election": "2022fed",
+        "formal_votes": 116214,
+        "source": "https://results.aec.gov.au/27966/Website/HouseDivisionPage-27966-188.htm",
+        "flows": [
+          {"donor": "ALP", "opponent": "LIB", "incumbent_votes": 17040, "opponent_votes": 4011},
+          {"donor": "GRN", "opponent": "LIB", "incumbent_votes": 11189, "opponent_votes": 2516},
+          {"donor": "ON", "opponent": "LIB", "incumbent_votes": 2695, "opponent_votes": 2080}
+        ]
+      }
     },
     "Monash": {
       "live_trial": true
@@ -219,6 +232,8 @@
     }
   },
   "provenance": {
-    "profile_basis": "Uses the 2026 South Australian replay ranking profiles and spreads, including evidence published after the 2025 federal election. Active mode uses the ranking count across all districts. Compare mode compares the counts on the same simulated primary votes and TPP. The district flags select the original 12 seats when using live_trial mode to test manual preference samples."
+    "profile_basis": "Uses the 2026 South Australian replay ranking profiles and spreads, including evidence published after the 2025 federal election. Active mode uses the ranking count across all districts. Compare mode compares the counts on the same simulated primary votes and TPP. The district flags select the original 12 seats when using live_trial mode to test manual preference samples.",
+    "independent_proximity_assumption": "Use the same fallback as the 2028 federal comparison for unmeasured flows to eligible returning independents and party incumbents treated as independents. When the incumbent is politically closer to the donor, multiply the preference odds by 2.5. Equal distance receives half the adjustment on the log-odds scale. This is a modelling assumption applied to the replay without using final 2025 preference counts as local evidence.",
+    "incumbent_pair_history": "Mayo uses the 2022 AEC preference distribution for separately modelled donor parties in the Sharkie–Liberal pairing. Each row counts ballots with that donor as their first preference."
   }
 }

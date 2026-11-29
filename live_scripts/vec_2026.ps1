@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory, Position=0)]
-    [ValidateSet('prepare', 'refresh-turnout', 'check-election', 'publish-election', 'rehearsal', 'election')]
+    [ValidateSet('prepare', 'refresh-turnout', 'list', 'check-election', 'publish-election', 'rehearsal', 'election')]
     [string]$Mode,
     [switch]$Watch,
     [ValidateSet('rehearsal','election')]

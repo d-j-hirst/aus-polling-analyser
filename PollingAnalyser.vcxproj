@@ -475,6 +475,7 @@
     <ClInclude Include="CoalitionPreference.h" />
     <ClInclude Include="LiveCoalitionTcp.h" />
     <ClInclude Include="LivePartyConversion.h" />
+    <ClInclude Include="LiveCategoryReversion.h" />
     <ClInclude Include="LiveHistoricalPreferences.h" />
     <ClInclude Include="LiveTppCompositionParameters.h" />
     <ClInclude Include="LiveTppSensitivity.h" />
@@ -492,6 +493,7 @@
     <ClInclude Include="LivePreferenceLearning.h" />
     <ClInclude Include="LiveStatewidePreferences.h" />
     <ClInclude Include="LiveFpTpp.h" />
+    <ClInclude Include="LiveMinorCategory.h" />
     <ClInclude Include="TurnoutModel.h" />
     <ClInclude Include="DeclarationAllocation.h" />
     <ClInclude Include="TurnoutModelIO.h" />

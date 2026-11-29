@@ -11,6 +11,131 @@ from .count_context import mapped_tcp
 
 ARCHIVED_BASIS = 'booth FP with category-average ranked transfers'
 RECHECK_BASIS = 'rechecked booth FP with earlier ranked transfers'
+BOOTH_BASIS = 'ranked booth TCP'
+
+
+def benchmark_votes(row, pair, known=False):
+    """Return the two projected tallies, for the whole venue or just ballots
+    already known on FP/TCP at the start of the comparison window."""
+    if not isinstance(row, dict):
+        return None
+    prefix = 'known_' if known else ''
+    size, first = row.get(prefix+'votes'), row.get(prefix+'first')
+    if not all(isinstance(n, (float, int)) and math.isfinite(n) for n in (size, first)):
+        return None
+    if size <= 0 or not 0 <= first <= size:
+        return None
+    return {pair[0]: first, pair[1]: size-first}
+
+
+def fixed_first(evidence, booth, pair, row, primary):
+    """Apply the earlier ranked rates. The geographic adjustment moves the
+    same fraction of each donor's movable votes as in the simulator export."""
+    label = '/'.join(pair)
+    rates = evidence.get('ranked_benchmark_rates', {}).get(booth['seat_name'], {}).get(category(booth), {}).get(label)
+    if not rates:
+        return None
+    fraction = row.get('geographic_fraction', 0)
+    if not isinstance(fraction, (int, float)) or not -1 <= fraction <= 1:
+        return None
+    first = primary.get(pair[0], 0)
+    for party, votes in primary.items():
+        if not votes or party in pair:
+            continue
+        rate = rates.get(party)
+        if not isinstance(rate, (int, float)) or not 0 <= rate <= 1:
+            return None
+        first += votes*(rate + fraction*((1-rate) if fraction > 0 else rate))
+    return first
+
+
+def primary_implication(evidence, key, booth, parties, measured):
+    """Isolate the news in a booth's primaries while holding preferences fixed."""
+    pair = sorted(parties, key=int)
+    row = evidence.get('ranked_tcp_benchmarks', {}).get(key, {}).get('/'.join(pair))
+    earlier = benchmark_votes(row, pair)
+    if not earlier or not sum(measured.values()):
+        return None
+    first = fixed_first(evidence, booth, pair, row, measured)
+    if first is None:
+        return None
+    before = 100*earlier[pair[0]]/sum(earlier.values())
+    after = 100*first/sum(measured.values())
+    return {pair[0]: [before, after], pair[1]: [100-before, 100-after]}
+
+
+def known_batch_shares(pair, prior, latest, known, left):
+    """Subtract the initial published tally. For a partial delivery, quote
+    the earlier share only when every allocation of the ballots left to count
+    gives the same result to one decimal place."""
+    if not prior or not sum(prior) or left < 0 or any(b < a for a, b in zip(prior, latest)):
+        return None
+    extra = sum(latest)-sum(prior)
+    if extra <= 0 or (left and extra < 10):
+        return None
+    batch = {}
+    for p, a, b in zip(pair, prior, latest):
+        expected = known[p]-a
+        low, high = max(0, expected-left), min(extra, expected)
+        if low > high or round(100*low/extra, 1) != round(100*high/extra, 1):
+            return None
+        batch[p] = [100*(b-a)/extra, round(100*low/extra, 1) if left else 100*low/extra]
+    return batch
+
+
+def exported_references(pair, booths, evidence, bounds, estimates, increments):
+    """Prefer the forecast saved before the new count. A completed cohort of
+    previously known primaries has a more specific benchmark than all voters
+    expected at the location. A partial category with unidentified new ballots
+    has no comparable estimate."""
+    label = '/'.join(pair)
+    archives = evidence.get('ranked_tcp_benchmarks', {})
+    for key, old, new in booths:
+        if not old or not new or key in bounds:
+            continue
+        row = archives.get(key, {}).get(label)
+        latest = counted(new, pair)
+        prior = counted(old, pair)
+        if not latest or not sum(latest) or latest == prior:
+            continue
+        known = benchmark_votes(row, pair, known=True)
+        old_fp, new_fp = old['fp_votes_current'], new['fp_votes_current']
+        known_matches = known and math.isclose(sum(known.values()), sum(old_fp.values()), abs_tol=.01)
+        token = key, frozenset(pair)
+        basis = BOOTH_BASIS
+        if known_matches and old_fp == new_fp:
+            left = sum(old_fp.values())-sum(latest)
+            batch = known_batch_shares(pair, prior, latest, known, left)
+            if batch:
+                increments[token] = batch
+            if left == 0:
+                estimates[token] = known, basis
+            continue
+        if known_matches and not any(prior or ()) and sum(latest) == sum(new_fp.values()):
+            # A one-in-a-thousand FP recheck can still use the earlier rates.
+            # Count changes on both sides, including transfers whose net is zero.
+            changes = {p: new_fp.get(p, 0)-old_fp.get(p, 0) for p in old_fp.keys() | new_fp.keys()}
+            affected = max(sum(max(0, n) for n in changes.values()), sum(max(0, -n) for n in changes.values()))
+            if affected*1000 > min(sum(known.values()), sum(latest)):
+                continue
+            aliases = {**old.get('count_to_projection_ids', {}), **new.get('count_to_projection_ids', {})}
+            delta = defaultdict(int)
+            for p, n in changes.items():
+                delta[aliases.get(p, p)] += n
+            adjustment = fixed_first(evidence, old, pair, row, delta)
+            if adjustment is None:
+                continue
+            first = known[pair[0]]+adjustment
+            reference = {pair[0]: first, pair[1]: sum(latest)-first}
+            basis = RECHECK_BASIS
+        elif (old.get('vote_type') == 'Ordinary' and not any(old_fp.values())
+              and not any(prior or ()) and sum(latest) == sum(new_fp.values())
+              and new.get('expected_remaining_fp', 0) <= .01):
+            reference = benchmark_votes(row, pair)
+        else:
+            continue
+        if reference:
+            estimates[token] = reference, basis
 
 
 def category(booth):
@@ -227,7 +352,13 @@ def references(previous, current, old_evidence, new_evidence):
     benchmark either. A later fit cannot tell us what was expected then.
     """
     before, after = allocations(old_evidence), allocations(new_evidence)
-    ranked = {(seat, frozenset(pair)) for seat, pair, _ in before.keys() | after.keys()}
+    def exported_groups(evidence):
+        return {(seat, tuple(label.split('/')), kind)
+                for seat, categories in evidence.get('ranked_benchmark_rates', {}).items()
+                for kind, pairs in categories.items() for label in pairs}
+    direct = exported_groups(old_evidence)
+    ranked = {(seat, frozenset(pair)) for seat, pair, _ in before.keys() | after.keys()
+              | direct | exported_groups(new_evidence)}
     estimates, groups, increments = {}, defaultdict(list), {}
     if not ranked or previous['input_revision'] != current['input_revision']:
         return ranked, estimates, groups, increments
@@ -242,7 +373,7 @@ def references(previous, current, old_evidence, new_evidence):
             changed.add(group)
     bounds = old_evidence.get('booth_tcp_bounds', {})
     revised = bounds.keys() | new_evidence.get('booth_tcp_bounds', {}).keys()
-    for key in sorted(before):
+    for key in sorted(before.keys() | direct):
         seat, pair, kind = key
         if (seat, kind) not in changed:
             continue
@@ -259,6 +390,9 @@ def references(previous, current, old_evidence, new_evidence):
         if any(p not in earlier or earlier[p] != later.get(p) for p in pair):
             continue
         booths = units[seat, kind]
+        if key in direct:
+            exported_references(pair, booths, old_evidence, revised, estimates, increments)
+            continue
         result = compare_group(pair, before[key], after[key], booths) if key in after else None
         if result:
             booth_key, reference = result

@@ -76,7 +76,7 @@
   "projections": [
     {
       "base_model_id": "standard-model",
-      "end_date": "2026-11-27",
+      "end_date": "2026-11-28",
       "id": "standard-projection",
       "name": "Standard Projection",
       "num_iterations": 5000,

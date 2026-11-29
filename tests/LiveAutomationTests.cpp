@@ -358,6 +358,32 @@ void checkCrashAndProcessingErrors(Path const& root) {
     assert(!restarted.ingest(readFeed));
 }
 
+void checkExplicitReplayRetry(Path const& root) {
+    auto source = root/"inbox"; std::filesystem::create_directories(source);
+    LiveAutomation::Session session(root,config(source));
+    session.arm("inputs",true,false);
+    put(source/"capture.xml","2026-03-21T18:00:00");
+    session.scanArrivals(); session.scanArrivals();
+    auto first = session.ingest(readFeed);
+    assert(first);
+    auto failedId = session.reserveForecast(*first);
+    session.finishForecast(*first,false,"numerical failure");
+    assert(!session.ingest(readFeed));
+    session.setState("paused");
+    session.arm("inputs",false,false); // Reopen without an operator action.
+    assert(!session.ingest(readFeed));
+    session.setState("paused");
+    session.arm("inputs",true,false);
+    auto retry = session.ingest(readFeed);
+    assert(retry && retry->hash == first->hash);
+    assert(session.status()["captures"].at(retry->hash).at("failed_attempts")[0].at("forecast_id") == failedId);
+    assert(session.reserveForecast(*retry) != failedId);
+    session.finishForecast(*retry,true,"");
+    session.setState("paused");
+    session.arm("inputs",true,false);
+    assert(!session.ingest(readFeed)); // A success is never requeued.
+}
+
 void checkRestoredCheckpoint(Path const& root) {
     auto inbox = root/"inbox";
     std::filesystem::create_directories(inbox);
@@ -517,6 +543,7 @@ int main() {
         checkFinnissPreferenceCutoff(root/"finniss");
         check(root);
         checkCrashAndProcessingErrors(root/"crash");
+        checkExplicitReplayRetry(root/"retry");
         checkRestoredCheckpoint(root/"restored");
         checkCollectionDuringForecast(root/"background");
         checkDowntimeBacklog(root/"backlog");

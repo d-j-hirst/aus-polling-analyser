@@ -122,7 +122,7 @@ sPolls=GRN,22,4;GRN,16,4;GRN,16,4;GRN,17.8,3;ON,7.6,3;GRN,19.7,3;ON,7.3,3;GRN,12
 sTppMrpPolls=Redbridge,2024-04-01,66.4;Redbridge,2024-07-31,60;Redbridge,2024-11-09,63;YouGov,2025-02-02,58.4;YouGov,2025-03-13,60;Redbridge,2025-04-03,63;YouGov,2025-05-15,62.2
 sBettingOdds=GRN,11
 bSophomoreCandidate=1
-sCandidateNames=Alison Byrnes,ALP;Amanda Ivaneza,LNP;Jess Whitaker,GRN;John Fuller,ON
+sCandidateNames=Alison Byrnes,ALP;Amanda Ivaneza,LNP;Jess Whittaker,GRN;John Fuller,ON
 sRunningParties=LNP,ALP,GRN,ON,OTH*
 #Dobell
 sIncumbent=ALP
@@ -144,7 +144,7 @@ sPolls=GRN,11,4;GRN,7,4;GRN,7,4;GRN,9.8,3;ON,10.6,3;GRN,10.8,3;ON,9,3;GRN,9,3;GR
 sTppPolls=YouGov,2025-04-23,61.7
 sTppMrpPolls=Redbridge,2024-04-01,55.9;Redbridge,2024-07-31,53;Redbridge,2024-11-09,54;YouGov,2025-02-02,48.4;YouGov,2025-03-13,50.7;Redbridge,2025-04-03,57;YouGov,2025-05-15,54.9
 sBettingOdds=IND,13.5
-sCandidateNames=Kristy McBain,ALP;Jo van der Plaat,LNP;Emma Goward,GRN
+sCandidateNames=Kristy McBain,ALP;Jo van der Plaat,LNP;Emma Goward,GRN;Richard Graham,ON
 sRunningParties=LNP,ALP,GRN,ON,OTH***
 #Farrer
 sIncumbent=LNP
@@ -157,7 +157,7 @@ bConfirmedProminentIndependent=1
 sMinorViability=IND,-1.00
 sTppMrpPolls=Redbridge,2024-04-01,33;Redbridge,2024-07-31,34;Redbridge,2024-11-09,35;YouGov,2025-02-02,36.5;YouGov,2025-03-13,36.4;Redbridge,2025-04-03,37;YouGov,2025-05-15,40.7
 sBettingOdds=IND,9.75
-sCandidateNames=Sussan Ley,LNP;Michelle Milthorpe,IND;Glen Hyde,ALP;Richard August,GRN;Emma Hicks,ON
+sCandidateNames=Sussan Ley,LNP;Michelle Milthorpe,IND;Glen Hyde,ALP;Richard August Hendrie,GRN;Emma Hicks,ON
 sRunningParties=LNP,ALP,GRN,ON,IND,OTH***
 #Fowler
 sIncumbent=IND
@@ -171,7 +171,7 @@ sTppMrpPolls=YouGov,2025-02-02,55.8
 bSophomoreCandidate=1
 bSophomoreParty=1
 sBettingOdds=IND,1.4
-sCandidateNames=Dai Le,IND;Tu Le,ALP;Tony Margos,ON;Vivek Singha,LNP;Avery Jacob Howards,GRN
+sCandidateNames=Dai Le,IND;Tu Le,ALP;Tony Margos,ON;Vivek Singha,LNP;Avery Jacob Howard,GRN
 sRunningParties=LNP,ALP,GRN,ON,IND,OTH*
 #Gilmore
 sIncumbent=ALP
@@ -477,7 +477,7 @@ sTcpChange=LNP,1.6
 sPolls=IND,45,4;GRN,10,4;IND,30,4;GRN,10,4;IND,33.94,4;GRN,7,4;GRN,11,3;ON,3.2,3;IND,37,3;GRN,9.3,3;ON,2.4,3;IND,40.9,3;GRN,9,3;GRN,14,3;IND,36.94,3;GRN,8.4,3;ON,3.2,3;IND,44.3,3
 bIncumbentRecontestConfirmed=1
 sBettingOdds=IND,1.025
-sCandidateNames=Zali Steggall,IND;Jaimee Rogers,LNP;Celine Varghese-Fell,ALP;Gavin Wright,ON
+sCandidateNames=Zali Steggall,IND;Jaimee Rogers,LNP;Celine Varghese-Fell,ALP;Gavin Wright,ON;Bonnie Harvey,GRN
 sRunningParties=LNP,ALP,GRN,ON,IND*,OTH*
 #Watson
 sIncumbent=ALP
@@ -524,7 +524,7 @@ fTppMargin=8.3
 fPreviousTppSwing=-0.84
 sPolls=GRN,13,4;GRN,15,4;GRN,12,4;GRN,10.2,3;ON,12.2,3;GRN,11.4,3;ON,11.3,3;GRN,10,3;GRN,12.5,3;ON,8.8,3
 sTppMrpPolls=Redbridge,2024-04-01,60.2;Redbridge,2024-07-31,54;Redbridge,2024-11-09,55;YouGov,2025-02-02,50.6;YouGov,2025-03-13,52.9;Redbridge,2025-04-03,56;YouGov,2025-05-15,59.2
-sCandidateNames=Carol Berry,ALP;Ben Britton,LNP;Sharon Cousins,ON;Jamie Dixon,GRN
+sCandidateNames=Carol Berry,ALP;Nathaniel Smith,LNP;Sharon Cousins,ON;Jamie Dixon,GRN
 sRunningParties=LNP,ALP,GRN,ON,IND**,OTH**
 bRetirement=1
 #Aston
@@ -549,7 +549,7 @@ fPreviousTppSwing=2.74
 sPolls=GRN,16,4;GRN,17,4;GRN,7,4;GRN,15.5,3;ON,9.3,3;GRN,14.6,3;ON,9.9,3;GRN,12,3;GRN,17.7,2;ON,9.8,2;GRN,13.2,3;ON,8.4,3
 sTppPolls=YouGov,2025-04-23,62.8
 sTppMrpPolls=Redbridge,2024-04-01,62;Redbridge,2024-07-31,57;Redbridge,2024-11-09,56;YouGov,2025-02-02,56.4;YouGov,2025-03-13,58.3;Redbridge,2025-04-03,54;YouGov,2025-05-15,61.6
-sCandidateNames=Catherine King,ALP;Wes McKnight,LNP;Terri Pryse-Smith,ON;John Barnes,GRN
+sCandidateNames=Catherine King,ALP;Paula Doran,LNP;Terri Pryse-Smith,ON;John Barnes,GRN
 sRunningParties=LNP,ALP,GRN,ON,IND,OTH*
 #Bendigo
 sIncumbent=ALP
@@ -559,7 +559,7 @@ fTppMargin=12.1
 fPreviousTppSwing=3.26
 sPolls=GRN,18,4;GRN,12,4;GRN,12,4;GRN,13.2,3;ON,10.5,3;GRN,13.5,3;ON,10.1,3;GRN,12,3;GRN,14.8,3;ON,9.5,3
 sTppMrpPolls=Redbridge,2024-04-01,63;Redbridge,2024-07-31,55;Redbridge,2024-11-09,57;YouGov,2025-02-02,54.8;YouGov,2025-03-13,57.1;Redbridge,2025-04-03,56;YouGov,2025-05-15,60.9
-sCandidateNames=Lisa Chesters,ALP;Matthew Evans,LNP;Andrew Lethlean,NAT;Avery Barnett-Dacey,GRN
+sCandidateNames=Lisa Chesters,ALP;Matthew Evans,LNP;Andrew Lethlean,NAT;Avery Barnett-Dacey,GRN;Heather Freeman,ON
 sRunningParties=LNP,NAT,ALP,GRN,ON,IND,OTH***
 #Bruce
 sIncumbent=ALP
@@ -682,7 +682,7 @@ fTppMargin=16.5
 fPreviousTppSwing=-1.55
 sPolls=GRN,19,4;GRN,22,4;GRN,23,4;GRN,19.7,3;ON,5.5,3;GRN,19.8,3;ON,5.9,3;GRN,15,3;GRN,17.8,3;ON,8.2,3
 sTppMrpPolls=Redbridge,2024-04-01,65.1;Redbridge,2024-07-31,64;Redbridge,2024-11-09,64;YouGov,2025-02-02,61.3;YouGov,2025-03-13,60.6;Redbridge,2025-04-03,65;YouGov,2025-05-15,63.3
-sCandidateNames=Daniel Mulino,ALP;Huong Truong,GRN;Luan Walker,LNP;George Rozario,ON
+sCandidateNames=Daniel Mulino,ALP;Huong Truong,GRN;Satish Patel,LNP;George Rozario,ON
 sRunningParties=LNP,ALP,GRN,ON,OTH*
 #Gellibrand
 sIncumbent=ALP
@@ -692,7 +692,7 @@ fTppMargin=11.2
 fPreviousTppSwing=-1.48
 sPolls=GRN,17,4;GRN,13,4;GRN,11,4;GRN,17.4,3;ON,6.9,3;GRN,16.4,3;ON,7.3,3;GRN,17,3;GRN,12.7,3;ON,8.8,3
 sTppMrpPolls=Redbridge,2024-04-01,59.6;Redbridge,2024-07-31,57;Redbridge,2024-11-09,55;YouGov,2025-02-02,57.8;YouGov,2025-03-13,57.6;Redbridge,2025-04-03,58;YouGov,2025-05-15,62.3
-sCandidateNames=Tim Watts,ALP;Ponraj Krishna Pandi,GRN;Ben Reeson,LNP;Stephen Bennett,LNP
+sCandidateNames=Tim Watts,ALP;Ponraj Krishna Pandi,GRN;Ben Reeson,LNP;Stephen Bennett,ON
 sRunningParties=LNP,ALP,GRN,ON,OTH
 #Gippsland
 sIncumbent=NAT
@@ -702,7 +702,7 @@ fTppMargin=-20.6
 fPreviousTppSwing=-3.9
 sPolls=GRN,9,4;GRN,7,4;GRN,7,4;GRN,7.8,3;ON,14.6,3;GRN,9.8,3;ON,12.5,3;GRN,6,3;GRN,7,3;ON,13.9,3
 sTppMrpPolls=Redbridge,2024-04-01,33;Redbridge,2024-07-31,24;Redbridge,2024-11-09,26;YouGov,2025-02-02,35.9;YouGov,2025-03-13,37.6;Redbridge,2025-04-03,29;YouGov,2025-05-15,38.5
-sCandidateNames=Darren Chester,NAT;Greg Hansorf,ON;Alison Stephens,ALP;Rochelle Hine,GRN
+sCandidateNames=Darren Chester,NAT;Gregory Hansford,ON;Alison Stephens,ALP;Rochelle Hine,GRN
 sRunningParties=NAT,ALP,GRN,ON,OTH
 #Goldstein
 sIncumbent=IND
@@ -759,7 +759,7 @@ fTppMargin=11.6
 fPreviousTppSwing=3.07
 sPolls=GRN,17,4;GRN,12,4;GRN,14,4;GRN,15,3;ON,5.5,3;GRN,16.5,3;ON,5.5,3;GRN,14,3;GRN,13.9,3;ON,6.3,3
 sTppMrpPolls=Redbridge,2024-04-01,63.4;Redbridge,2024-07-31,57;Redbridge,2024-11-09,59;YouGov,2025-02-02,56.2;YouGov,2025-03-13,56.7;Redbridge,2025-04-03,60;YouGov,2025-05-15,63.6
-sCandidateNames=Clare O'Neil,ALP;Harmick Singh,LNP;Martin Barry,GRN;Stuart Fogarty,ON
+sCandidateNames=Clare O'Neil,ALP;Harmick Singh Matharu,LNP;Martin Barry,GRN;Stuart Fogarty,ON
 sRunningParties=LNP,ALP,GRN,ON,OTH*
 #Indi
 sIncumbent=IND
@@ -858,7 +858,7 @@ fPreviousTppSwing=2.14
 sPolls=GRN,17,4;GRN,13,4;GRN,14,4;GRN,16.4,3;ON,5.7,3;GRN,16.7,3;ON,5,3;GRN,17,3;GRN,16.9,3;ON,7.6,3
 sTppMrpPolls=Redbridge,2024-04-01,66.1;Redbridge,2024-07-31,60;Redbridge,2024-11-09,58;YouGov,2025-02-02,56.6;YouGov,2025-03-13,57.4;Redbridge,2025-04-03,63;YouGov,2025-05-15,63.5
 bRetirement=1
-sCandidateNames=Jo Briskley,ALP;Tim Beddoe,LNP;James Williams,GRN;Alannah Casey,ON
+sCandidateNames=Jo Briskey,ALP;Tim Beddoe,LNP;James Williams,GRN;Alannah Casey,ON
 sRunningParties=LNP,ALP,GRN,ON
 #McEwen
 sIncumbent=ALP
@@ -924,7 +924,7 @@ fTppMargin=15.6
 fPreviousTppSwing=-6.08
 sPolls=GRN,14,4;GRN,9,4;GRN,13,4;GRN,10.5,3;ON,6.3,3;GRN,14.8,3;ON,9.2,3;GRN,13.4,3;ON,9.9,3;GRN,13,3;GRN,14,3;ON,11.3,3
 sTppMrpPolls=Redbridge,2024-04-01,65;Redbridge,2024-07-31,59;Redbridge,2024-11-09,61;YouGov,2025-02-02,56.1;YouGov,2025-03-13,56.4;Redbridge,2025-04-03,65;YouGov,2025-05-15,62.1
-sCandidateNames=Andrew Giles,ALP;Joel Drysdale,LNP;Arthur Tsoutsoulis,ON;Loki Sangarya,GRN
+sCandidateNames=Andrew Giles,ALP;Rohit Taggar,LNP;Arthur Tsoutsoulis,ON;Loki Sangarya,GRN
 sRunningParties=LNP,ALP,GRN,ON,OTH***
 #Wannon
 sIncumbent=LNP
@@ -937,7 +937,7 @@ sPolls=IND,22,4;GRN,9,4;IND,15,4;GRN,7,4;IND,10.22,4;GRN,6,4;GRN,8,3;ON,6.6,3;IN
 sTppPolls=YouGov,2025-04-23,42.5
 sMinorViability=IND,0.00
 sBettingOdds=IND,1.825
-sCandidateNames=Dan Tehan,LNP;Alex Dyson,IND;Fiona McKenzie,ALP;Kate Gazzard,GRN;Leo Curtain,ON
+sCandidateNames=Dan Tehan,LNP;Alex Dyson,IND;Fiona Mackenzie,ALP;Kate Gazzard,GRN;Leo Curtain,ON
 sRunningParties=LNP,ALP,GRN,ON,IND*,OTH**
 #Wills
 sIncumbent=ALP
@@ -1038,7 +1038,7 @@ fByElectionSwing=-2.72
 fPreviousTppSwing=3.55
 sPolls=GRN,13,4;GRN,11,4;GRN,10,4;GRN,10.6,3;ON,11.5,3;GRN,10.8,3;ON,14.3,3;GRN,10,3;GRN,10.7,3;ON,10.3,3
 sTppMrpPolls=Redbridge,2024-04-01,40;Redbridge,2024-07-31,42;Redbridge,2024-11-09,41;YouGov,2025-02-02,38.9;YouGov,2025-03-13,41.6;Redbridge,2025-04-03,42;YouGov,2025-05-15,44.1
-sCandidateNames=Cameron Caldwell,LNP;Nick Muir,ON;Letita Del Fabbro,ALP;Andrew Stimson,GRN
+sCandidateNames=Cameron Caldwell,LNP;Nick Muir,ON;Letitia Del Fabbro,ALP;Andrew Stimson,GRN
 sRunningParties=LNP,ALP,GRN,ON,IND,OTH***
 #Fairfax
 sIncumbent=LNP
@@ -1153,7 +1153,7 @@ fPreviousTppSwing=0.73
 sPolls=GRN,9,4;GRN,6,4;GRN,9,4;GRN,12.2,3;ON,13.5,3;GRN,12.5,3;ON,11.8,3;GRN,11,3;GRN,10.9,3;ON,12.5,3
 sTppMrpPolls=Redbridge,2024-04-01,44;Redbridge,2024-07-31,48;Redbridge,2024-11-09,46;YouGov,2025-02-02,46.5;YouGov,2025-03-13,46.7;Redbridge,2025-04-03,46;YouGov,2025-05-15,47.2
 bRetirement=1
-sCandidateNames=Matt Smith,ALP;Jeremy Neal,LNP;Phillip Musumeci,GRN;Robert Hicks,ON
+sCandidateNames=Matt Smith,ALP;Jeremy Neal,LNP;Phillip Musumeci,GRN;Robert Hicks,ON;Daniel Collins,KAP
 sRunningParties=LNP,ALP,GRN,ON,IND,KAP,OTH***
 #Lilley
 sIncumbent=ALP
@@ -1163,7 +1163,7 @@ fTppMargin=10.54
 fPreviousTppSwing=9.9
 sPolls=GRN,20,4;GRN,22,4;GRN,17,4;GRN,15.2,3;ON,7.5,3;GRN,16.4,3;ON,6.6,3;GRN,17,3;GRN,17.2,3;ON,6.6,3
 sTppMrpPolls=Redbridge,2024-04-01,61;Redbridge,2024-07-31,61;Redbridge,2024-11-09,60;YouGov,2025-02-02,55.7;YouGov,2025-03-13,57.9;Redbridge,2025-04-03,61;YouGov,2025-05-15,62.5
-sCandidateNames=Anika Wells,ALP;Kimberley Washington,LNP;Melissa Stevens,GRN;Ryan Maris,ON
+sCandidateNames=Anika Wells,ALP;Kimberley Washington,LNP;Melissa Stevens,GRN;Michelle McKay,ON
 sRunningParties=LNP,ALP,GRN,ON,OTH*
 #Longman
 sIncumbent=LNP
@@ -1197,7 +1197,7 @@ bRetirement=1
 bConfirmedProminentIndependent=1
 sMinorViability=IND,-1.00
 sBettingOdds=IND,3.15
-sCandidateNames=Leon Robello,LNP;Erchana Murray-Bartlett,IND;Alice Price,ALP;Amanda Kennealy,GRN;Zyion Attiig,ON
+sCandidateNames=Leon Rebello,LNP;Erchana Murray-Bartlett,IND;Alice Price,ALP;Amanda Kennealy,GRN;Zyion Attiig,ON
 sRunningParties=LNP,ALP,GRN,ON,IND*,OTH*****
 #Moncrieff
 sIncumbent=LNP
@@ -1312,7 +1312,7 @@ fTppMargin=13.1
 fPreviousTppSwing=9.71
 sPolls=GRN,12,4;GRN,11,4;GRN,12,4;GRN,13,3;ON,10.9,3;GRN,12.1,3;ON,11,3;GRN,15,3;GRN,11.3,3;ON,10.9,3
 sTppMrpPolls=Redbridge,2024-04-01,61.8;Redbridge,2024-07-31,60;Redbridge,2024-11-09,60;YouGov,2025-02-02,56.4;YouGov,2025-03-13,57.9;Redbridge,2025-04-03,64;YouGov,2025-05-15,63.3
-sCandidateNames=Matt Keogh,ALP;Sean Ayres,LNP;Adam Razak,GRN;Liz Ierardi,ON
+sCandidateNames=Matt Keogh,ALP;Sean Ayres,LNP;Adam Abdul Razak,GRN;Liz Ierardi,ON
 sRunningParties=LNP,ALP,GRN,ON,IND,OTH*
 #Canning
 sIncumbent=LNP
@@ -1345,7 +1345,7 @@ bSophomoreCandidate=1
 bSophomoreParty=1
 bIncumbentRecontestConfirmed=1
 sBettingOdds=IND,1.675
-sCandidateNames=Kate Chaney,IND;Tom White,LNP;Kitty Hemsley,GRN;Viktor Andrew Ko,ALP
+sCandidateNames=Kate Chaney,IND;Tom White,LNP;Kitty Hemsley,GRN;Viktor Andrew Ko,ALP;Alexander Ironside,ON
 sRunningParties=LNP,ALP,GRN,ON,IND,OTH
 #Durack
 sIncumbent=LNP
@@ -1553,7 +1553,7 @@ fPreviousTppSwing=4.13
 sPolls=CA,26,4;GRN,17,4;CA,25,4;GRN,15,4;CA,30.34,4;GRN,9,4;GRN,11.7,3;ON,7.2,3;CA,31.5,3;GRN,12.7,3;ON,3.5,3;CA,28.8,3;GRN,9,3;CA,25.3,3;GRN,11.4,3;ON,7.5,3;CA,36.7,3
 bIncumbentRecontestConfirmed=1
 sBettingOdds=CA,1.075
-sCandidateNames=Rebekha Sharkie,CA;Zane Basic,LNP;Rebecca Hewett,ON;Genevieve Dawson-Scott,GRN
+sCandidateNames=Rebekha Sharkie,CA;Zane Basic,LNP;Rebecca Hewett,ON;Genevieve Dawson-Scott,GRN;Marisa Bell,ALP
 sRunningParties=LNP,ALP,GRN,ON,CA,OTH*
 #Spence
 sIncumbent=ALP

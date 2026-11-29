@@ -184,6 +184,39 @@ def _configuration_evidence(settings, districts, metadata, historical, previous_
     return SimpleNamespace(names=names, totals=totals, partitions=partitions, pooled=pooled, rates=rates, matches=matches, ambiguous=ambiguous, shared_size=shared_size, parameters=parameters, controls=controls, inputs=inputs, units=units, audit=audit, historical_controls=historical_controls)
 
 
+def ordinary_booth_closures(settings, districts):
+    """Match election-day closure notices to ordinary services in the VEC roster.
+
+    Check the district, booth name and feed identifier together because nearby
+    voting places can have similar names. If a revised roster already omits a
+    closed venue, it has no allocation to remove.
+    """
+    roster = {booth['id']: (seat, booth['name']) for seat, row in districts.items() for booth in row['booths']}
+    closures = {}
+    for notice in settings.get('closed_ordinary_booths', []):
+        seat, name, booth_id = notice['seat'], notice['name'], notice['id']
+        if (seat not in districts or not notice['reason'].strip() or booth_id in closures
+                or (booth_id in roster and roster[booth_id] != (seat, name))
+                or (booth_id not in roster and (seat, name) in roster.values())):
+            raise ValueError(f'Invalid ordinary booth closure: {seat}/{name} ({booth_id}).')
+        closures[booth_id] = notice
+    for notice in closures.values():
+        recipient = notice.get('reported_at')
+        if recipient is None:
+            continue
+        others = recipient.get('other_booths', [])
+        share = recipient.get('share', 1)
+        ids = set()
+        for booth in [recipient, *others]:
+            if (booth['id'] in closures or booth['id'] in ids or
+                    roster.get(booth['id']) != (notice['seat'], booth['name'])):
+                raise ValueError(f"Invalid reporting booth for {notice['seat']}/{notice['name']}: {booth}")
+            ids.add(booth['id'])
+        if not 0 <= share <= 1 or (share < 1) != bool(others):
+            raise ValueError(f"Invalid redirected share for {notice['seat']}/{notice['name']}.")
+    return closures
+
+
 def _append_district_configuration(work, index, name, districts, metadata):
     """Build one district's prior rates, category proportions and booth sizes.
 
@@ -216,22 +249,53 @@ def _append_district_configuration(work, index, name, districts, metadata):
         raise ValueError('Active district has no ordinary services: ' + name)
     sizes = [matches[b['id']]['count'] for b in ordinary if b['id'] in matches and matches[b['id']]['count'] > 0]
     fallback = median(sizes) if sizes else shared_size
-    weights = [max(.5, matches[b['id']]['count']) if b['id'] in matches else fallback for b in ordinary]
+    weights = {b['id']: max(.5, matches[b['id']]['count']) if b['id'] in matches else fallback for b in ordinary}
+    # Usually each booth's size determines its share of the district's ordinary
+    # turnout. If the commission specifies where displaced votes will be reported,
+    # allocate displaced turnout there. If some electors are expected to make
+    # their own arrangements, divide that share among the specified alternative
+    # booths in proportion to their usual sizes. With no information about
+    # redirection, all open booths share the turnout in their usual proportions.
+    # These are starting turnout shares only. Counted ballots retain their feed IDs.
+    usual_sizes = weights.copy()
+    for booth in ordinary:
+        notice = work.closures.get(booth['id'])
+        if notice:
+            displaced = weights[booth['id']]
+            weights[booth['id']] = 0
+            recipient = notice.get('reported_at')
+            if recipient:
+                directed = displaced * recipient.get('share', 1)
+                weights[recipient['id']] += directed
+                others = recipient.get('other_booths', [])
+                other_size = sum(usual_sizes[b['id']] for b in others)
+                for alternative in others:
+                    weights[alternative['id']] += (displaced - directed) * usual_sizes[alternative['id']] / other_size
+    open_size = sum(weights.values())
+    if not open_size:
+        raise ValueError('Active district has no open ordinary services: ' + name)
     seat_audit = dict(seat=name, previous_seat=predecessor,
         rate_baseline='district' if baseline else 'statewide',
         category_baseline='district' if predecessor in partitions else 'complete-statewide-partitions',
         local_scale=inputs['local_scale'][-1], ordinary_booths=[])
-    for booth, size in zip(ordinary, weights):
+    for booth in ordinary:
+        size = weights[booth['id']]
         match = matches.get(booth['id'])
         # Retain the same-predecessor relationship as match metadata. All
         # historical matches can inform starting size weights, including
         # transferred booths; ordinary matches do not train a live shared
         # size adjustment in the active C++ calculation.
         reliable = bool(match and match['seat'] == predecessor)
-        units.append(unit(index, booth['name'], 'ordinary', 'ordinary', size / sum(weights), reliable))
-        seat_audit['ordinary_booths'].append(dict(name=booth['name'], historical_match=match,
+        notice = work.closures.get(booth['id'])
+        service = unit(index, booth['name'], 'ordinary', 'ordinary', size / open_size, reliable)
+        booth_audit = dict(name=booth['name'], historical_match=match,
             same_predecessor_match=reliable, starting_size_weight=size,
-            status='matched' if match else 'ambiguous' if booth['id'] in ambiguous else 'unmatched-local-median'))
+            status='matched' if match else 'ambiguous' if booth['id'] in ambiguous else 'unmatched-local-median')
+        if notice:
+            service.update(closed=True, closure_reason=notice['reason'])
+            booth_audit.update(status='closed', starting_size_weight=0, closure=notice)
+        units.append(service)
+        seat_audit['ordinary_booths'].append(booth_audit)
     other = category_policy.possible_proportions([partition['provisional'], partition['marked_as_voted']])
     if other is None:
         other = category_policy.possible_proportions([pooled['provisional'], pooled['marked_as_voted']])
@@ -312,6 +376,7 @@ def configuration(settings, districts, metadata, historical, previous_booths, ob
     estimate a shared ordinary-booth size change from their current results.
     """
     work = _configuration_evidence(settings, districts, metadata, historical, previous_booths, observations)
+    work.closures = ordinary_booth_closures(settings, districts)
     work.early_weights = early_weights
     _populate_district_accounts(work, districts, metadata)
     _populate_early_postal_controls(work)

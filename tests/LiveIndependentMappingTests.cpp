@@ -22,6 +22,16 @@ void checkHistoricalFp() {
     auto votes = [&](int id) { return LiveIndependentMapping::previousFpVotes(counts, id, offset, returning); };
     assert(votes(offset + 18683) == 15 && votes(4) == 42);
     assert(votes(offset + 10) == 0 && !votes(offset + 11) && !votes(offset + 14));
+    // The live IND slot can represent somebody different from the opening
+    // forecast. Bridport's returning candidate had 143 of 1,517 last time.
+    // A new candidate at the same booth has no such comparison.
+    std::map<int,int> const booth{{offset+18683,143},{offset+10,0},{offset+14,34},{3,1}};
+    auto share = [&](int id,int formal) {
+        return LiveIndependentMapping::previousFpPercent(booth,formal,id,offset,returning);
+    };
+    assert(share(offset+18683,1517) == 14300./1517.);
+    assert(share(offset+10,1517) == .5);
+    assert(!share(offset+14,1517) && !share(offset+18683,0));
     counts.erase(offset + 18683);
     assert(!votes(offset + 18683)); // The generic IND slot is still present.
 }

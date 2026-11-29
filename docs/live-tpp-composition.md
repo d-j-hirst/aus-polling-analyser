@@ -4,6 +4,76 @@ This document explains how reported primaries and preferences change the live
 Labor–Coalition TPP forecast, and how ordinary, early and declaration counts
 contribute as they arrive at different times.
 
+## How far election-day results carry into early and postal votes
+
+Several recent elections saw early and postal votes finish closer to the
+pre-election forecast than the election-day booths had suggested. The live
+forecast therefore allows a partial reversal in voters still to be counted
+in those two categories. The historical comparison includes elections in
+which this assumption would have increased the error. [Historical category audit](../analysis/reports/live-category-tpp/election-audit.md)
+
+The starting contrast uses the movement projected for **outstanding ordinary
+voters**. The booth forecast first estimates how far the ordinary results move
+each district away from its opening forecast, allowing for how much evidence
+has arrived locally, regionally and across the election. For each ordinary
+booth it compares the opening and updated Labor TPP for the same remaining
+voters. Their projected turnout weights those differences across the
+election. Once ordinary voting is fully counted, the comparison uses the full
+ordinary turnout at the same locations.
+
+For example, several small ordinary booths might be 3 points above their
+opening estimates for Labor while moving the projection for unreported
+ordinary booths by only **+0.10 pp**. The early and postal starting contrast
+is then **−0.06 pp**. On a 50:50 baseline with the same ordinary movement
+and no category evidence, the resulting projection is **+0.04 pp** towards
+Labor. The historical assumption offsets 60% of the projected ordinary
+movement up to one point. Absents and other categories start at zero contrast.
+The diagnostic records the raw counted difference and the projected ordinary
+movement separately.
+
+Each category then learns how its swing differs from the election-day swing
+in districts reporting both. Standalone pre-poll centres, declaration
+pre-polls and postals each use their own evidence. The comparison and its
+starting value are blended on the model's log-odds scale. For example, if
+early votes start one point below ordinary and their measured contrast is
+three points below, giving that measurement 10% weight puts the estimate
+about 1.2 points below ordinary at a 50:50 booth. The raw and blended figures
+in Live Booths show the measured and current estimated contrasts respectively.
+
+For unreported voters, the forecast adds the contrast to the expected swing
+before converting it back to a vote share. The starting assumption tilts
+Labor and Coalition primaries in opposite directions. Other parties can
+acquire their own measured contrasts. The booth ballot is normalised across
+its candidates. The same log-odds change has much less effect near zero:
+a shift from 50% to 49% corresponds to a shift from 0.10% to about 0.096%.
+Reported votes retain their counts, and a partial declaration tally updates
+the estimate for its remaining voters. Districts using the separate TPP
+calculation start the equivalent category factors at the same contrast and
+update them with their own TPP evidence.
+
+## How matched independent preferences inform other districts
+
+In a booth with matching primary and Labor–Coalition counts, the forecast can
+compare actual transfers with the estimate from candidate and party history.
+The **national independent correction** estimates how far independents' flows
+to Labor differ from those starting estimates. Each district contributes one
+comparison. Its own number of matched independent first preferences, discounted
+for booth relevance and historical comparison quality, determines how much
+extra uncertainty to allow for a small sample. For example, a second district
+with many independent ballots and transfers close to expectations can pull
+the national correction back towards zero, even when the first district
+strongly favoured Labor. The measured transfers themselves stay in the count.
+
+The model uses 10,000 quality-weighted independent ballots as a working scale.
+If independent transfers could be measured directly and sampling were the only
+uncertainty, 10,000 such ballots in total would give the count and prior equal
+influence. In practice the count combines transfers from several parties,
+districts differ, and the FP and TCP totals can disagree. The fit allows for
+all three. The Greens estimate retains its usual fit and uncertainty.
+The diagnostic archive records each district's raw and weighted sample, the
+independent correction with and without the allowance, and its resulting
+uncertainty. Positive values of the exported flow *error* mean the historical
+estimate gave Labor too many preferences.
 
 ## Labor against either Coalition candidate
 

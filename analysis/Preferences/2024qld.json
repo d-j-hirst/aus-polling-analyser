@@ -1,0 +1,355 @@
+{
+  "schema_version": 2,
+  "mode": "active",
+  "model_version": "qld2024-precount-rankings-1",
+  "sample_uncertainty": true,
+  "unknown_liberal_labor_first_probability": 1,
+  "generic_concentrations": [
+    24,
+    9.666667
+  ],
+  "profiles": {
+    "labor": {
+      "primary_points": [
+        {
+          "primary": 0.1,
+          "means": [
+            0.807,
+            0.24024463,
+            0.683786861,
+            0.187798792,
+            0.5
+          ]
+        }
+      ],
+      "election_concentration": [
+        24,
+        24,
+        24,
+        24,
+        24
+      ],
+      "district_concentration": [
+        9.666667,
+        9.666667,
+        9.666667,
+        9.666667,
+        9.666667
+      ]
+    },
+    "liberal_labor_first": {
+      "primary_points": [
+        {
+          "primary": 0.1,
+          "means": [
+            0.6,
+            0.673677824,
+            0.5,
+            0.445991632,
+            0.194973113
+          ]
+        }
+      ],
+      "election_concentration": [
+        24,
+        24,
+        24,
+        24,
+        24
+      ],
+      "district_concentration": [
+        9.666667,
+        9.666667,
+        9.666667,
+        9.666667,
+        9.666667
+      ]
+    },
+    "liberal_greens_first": {
+      "primary_points": [
+        {
+          "primary": 0.1,
+          "means": [
+            0.322,
+            0.580244471,
+            0.5,
+            0.423422773,
+            0.265626956
+          ]
+        }
+      ],
+      "election_concentration": [
+        24,
+        24,
+        24,
+        24,
+        24
+      ],
+      "district_concentration": [
+        9.666667,
+        9.666667,
+        9.666667,
+        9.666667,
+        9.666667
+      ]
+    },
+    "greens": {
+      "primary_points": [
+        {
+          "primary": 0.1,
+          "means": [
+            0.801,
+            0.20239203,
+            0.5,
+            0.085130757,
+            0.654271581
+          ]
+        }
+      ],
+      "election_concentration": [
+        24,
+        24,
+        24,
+        24,
+        24
+      ],
+      "district_concentration": [
+        9.666667,
+        9.666667,
+        9.666667,
+        9.666667,
+        9.666667
+      ]
+    },
+    "one_nation": {
+      "primary_points": [
+        {
+          "primary": 0.1,
+          "means": [
+            0.338,
+            0.259275886,
+            0.5,
+            0.163828739,
+            0.5
+          ]
+        }
+      ],
+      "election_concentration": [
+        24,
+        24,
+        24,
+        24,
+        24
+      ],
+      "district_concentration": [
+        9.666667,
+        9.666667,
+        9.666667,
+        9.666667,
+        9.666667
+      ]
+    }
+  },
+  "additional_party_flows": [
+    {
+      "donor": "ALP",
+      "recipient": "KAP",
+      "opponent": "LNP",
+      "share": 0.75
+    },
+    {
+      "donor": "LNP",
+      "recipient": "KAP",
+      "opponent": "ALP",
+      "share": 0.83
+    }
+  ],
+  "districts": {
+    "Cook": {
+      "historical_transfers": [
+        {
+          "donor": "GRN",
+          "election": "2020qld",
+          "source": "ECQ final distribution",
+          "original_votes": 1306,
+          "inherited_votes": 178,
+          "transfers": {
+            "LNP": 198,
+            "ON": 129,
+            "KAP": 201,
+            "ALP": 956
+          },
+          "weight": 0.5
+        },
+        {
+          "donor": "ON",
+          "election": "2020qld",
+          "source": "ECQ final distribution",
+          "original_votes": 1717,
+          "inherited_votes": 330,
+          "transfers": {
+            "LNP": 691,
+            "KAP": 1054,
+            "ALP": 302
+          },
+          "weight": 0.5
+        }
+      ],
+      "additional_party_flows": [
+        {
+          "donor": "LNP",
+          "recipient": "KAP",
+          "opponent": "ALP",
+          "share": 0.816
+        }
+      ]
+    },
+    "Hill": {
+      "historical_transfers": [
+        {
+          "donor": "GRN",
+          "election": "2020qld",
+          "source": "ECQ final distribution",
+          "original_votes": 2083,
+          "inherited_votes": 242,
+          "transfers": {
+            "KAP": 518,
+            "LNP": 219,
+            "ALP": 1588
+          },
+          "weight": 0.5
+        }
+      ],
+      "additional_party_flows": [
+        {
+          "donor": "ALP",
+          "recipient": "KAP",
+          "opponent": "LNP",
+          "share": 0.84
+        }
+      ]
+    },
+    "Hinchinbrook": {
+      "historical_transfers": [
+        {
+          "donor": "GRN",
+          "election": "2020qld",
+          "source": "ECQ final distribution",
+          "original_votes": 1010,
+          "inherited_votes": 105,
+          "transfers": {
+            "ON": 156,
+            "LNP": 193,
+            "ALP": 594,
+            "KAP": 172
+          },
+          "weight": 0.5
+        },
+        {
+          "donor": "ON",
+          "election": "2020qld",
+          "source": "ECQ final distribution",
+          "original_votes": 2097,
+          "inherited_votes": 364,
+          "transfers": {
+            "LNP": 778,
+            "ALP": 350,
+            "KAP": 1333
+          },
+          "weight": 0.5
+        }
+      ],
+      "additional_party_flows": [
+        {
+          "donor": "ALP",
+          "recipient": "KAP",
+          "opponent": "LNP",
+          "share": 0.777
+        }
+      ]
+    },
+    "Noosa": {
+      "historical_transfers": [
+        {
+          "donor": "GRN",
+          "election": "2020qld",
+          "source": "ECQ final distribution",
+          "original_votes": 2300,
+          "inherited_votes": 432,
+          "transfers": {
+            "ALP": 892,
+            "IND": 1589,
+            "LNP": 251
+          },
+          "weight": 0.5,
+          "independent_name": "Sandy Bolton"
+        },
+        {
+          "donor": "ALP",
+          "election": "2020qld",
+          "source": "ECQ final distribution",
+          "original_votes": 4607,
+          "inherited_votes": 1059,
+          "transfers": {
+            "IND": 4799,
+            "LNP": 867
+          },
+          "weight": 0.5,
+          "independent_name": "Sandy Bolton"
+        }
+      ]
+    },
+    "Traeger": {
+      "historical_transfers": [
+        {
+          "donor": "GRN",
+          "election": "2020qld",
+          "source": "ECQ final distribution",
+          "original_votes": 460,
+          "inherited_votes": 47,
+          "transfers": {
+            "ALP": 304,
+            "KAP": 111,
+            "LNP": 92
+          },
+          "weight": 0.5
+        }
+      ],
+      "additional_party_flows": [
+        {
+          "donor": "LNP",
+          "recipient": "KAP",
+          "opponent": "ALP",
+          "share": 0.843
+        }
+      ]
+    }
+  },
+  "live_report_flows": [
+    [
+      "GRN",
+      "ALP",
+      "LNP"
+    ],
+    [
+      "ON",
+      "ALP",
+      "LNP"
+    ],
+    [
+      "ALP",
+      "LNP",
+      "KAP"
+    ],
+    [
+      "ON",
+      "LNP",
+      "KAP"
+    ]
+  ],
+  "provenance": {
+    "evidence_cutoff": "2024-10-25",
+    "historical_distribution": "https://resultsdata.elections.qld.gov.au/XMLData/publicResults_State2020_aurukun2020_Final.zip",
+    "method": "See the ranked preferences section of forecasts/2024qld/README.md."
+  }
+}

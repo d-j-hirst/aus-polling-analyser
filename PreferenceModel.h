@@ -255,12 +255,17 @@ public:
 	bool isLiveTrial() const { return liveTrial; }
 	bool coversDistrict(int district) const { return !liveTrial || contexts.at(static_cast<std::size_t>(district)).liveTrial; }
 	std::string const& version() const { return modelVersion; }
+	// Opening fractions of a named donor's votes going to Labor over the
+	// Coalition. Each draw and later measured preferences can revise them.
+	Shares const& districtClassicPriors(int district) const { return contexts.at(district).classicPriors; }
 	Roles const& partyRoles() const { return roles; }
 	using ReportFlow = std::array<int, 3>; // original party, preferred finalist, other finalist
 	std::optional<std::vector<ReportFlow>> const& liveReportFlows() const { return reportFlows; }
+	std::optional<int> liveCategoryFpParty() const { return categoryFpParty; }
 
 private:
 	std::optional<std::vector<ReportFlow>> reportFlows;
+	std::optional<int> categoryFpParty;
 	enum class Advice { Unknown, LaborFirst, GreensFirst, Open };
 
 	using Nodes = std::array<double, 5>;
@@ -283,6 +288,15 @@ private:
 		bool usesNamedIndependent;
 	};
 	struct Context {
+		// One entry per donor and additional recipient. The opponent is one
+		// of the core parties already present in the donor's ranking.
+		struct AdditionalFlow { int opponent; double share; };
+		using AdditionalFlows = std::map<std::pair<int, int>, AdditionalFlow>;
+		AdditionalFlows additionalFlows;
+		// For a named minor recipient with evidence of weaker support than
+		// its generic ballot position, store the reduction against each
+		// opponent as a fraction of the donor's original first preferences.
+		std::map<std::pair<int, int>, Shares> recipientReductions;
 		struct ObservedPairFlow {
 			double incumbentShare;
 			std::optional<double> electionConcentration;
@@ -309,6 +323,7 @@ private:
 		std::optional<double> othersGreensOverLabor;
 		SensitivityTests sensitivity;
 		std::map<int, HistoricalTransfer> historicalTransfers;
+		Shares classicPriors;
 	};
 
 	struct BallotRankings {

@@ -21,7 +21,10 @@ def run(folder, destinations, settings_path=None, once=False, prepare_only=False
         if settings_path:
             settings = read(settings_path)
         check_trial_options(config, destinations, settings)
-        worker = Processor(folder, settings)
+        # Keep the vote-category display trial in local-only publications.
+        # An official multi-server run still freezes one identical package
+        # for all destinations and retains the estimates in its local summary.
+        worker = Processor(folder, settings, local_category_display=set(destinations) == {'local'} and not prepare_only)
         servers = {} if prepare_only else {name: Server(DESTINATIONS[name],
             os.environ.get('AUTO_EMAIL', ''), os.environ.get('AUTO_PASSWORD', '')) for name in destinations}
         queue = UploadQueue(folder, servers)

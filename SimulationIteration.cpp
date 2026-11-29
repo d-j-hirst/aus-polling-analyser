@@ -30,6 +30,7 @@
 
 #include <cmath>
 #include <limits>
+#include <numeric>
 
 using Mp = Simulation::MajorParty;
 
@@ -216,6 +217,7 @@ void SimulationIteration::reset()
 	coalitionScenarios.clear();
 	for (auto& rates : preferenceSourceRates) rates.clear();
 	preferenceFlowCentres.clear();
+	openingExhaustion.clear();
 	reportOpeningRates.clear();
 	liveClassicSources.clear();
 	classicTppContributions.clear();
@@ -672,6 +674,7 @@ void SimulationIteration::initialiseIterationSpecificCounts()
 		if (on < 0) on = project.parties().indexByShortCode("ON");
 		safeguardSources = {run.grnPartyIndex,on < 0 ? InvalidPartyIndex : on,OthersIndex};
 		preferenceFlowCentres.resize(project.seats().count());
+		if (run.preferencesMayExhaust) openingExhaustion.resize(project.seats().count());
 	}
 	if (!preferenceFlowCentres.empty() || run.preferenceModel || run.isLiveAutomatic() || run.projectBothCoalitionMatchups)
 		preferenceSourceRates.resize(project.seats().count());
@@ -2491,6 +2494,8 @@ SimulationIteration::allocateMajorPartyFp(
 	auto* comparisonRates = saveClassicRates
 		? &preferenceSourceRates[seatIndex] : nullptr;
 	if (comparisonRates) comparisonRates->clear();
+	auto* exhaustion = openingExhaustion.empty() ? nullptr : &openingExhaustion[seatIndex];
+	if (exhaustion) exhaustion->clear();
 
 	for (auto [partyIndex, voteShare] : seatFpVoteShare[seatIndex]) {
 		if (isMajor(partyIndex)) continue;
@@ -2511,8 +2516,13 @@ SimulationIteration::allocateMajorPartyFp(
 				uint32_t(VariabilityTag::SeatExhaustVariation));
 		}
 		double randomisedExhaustRate = exhaustRate ? basicTransformedSwing(exhaustRate, exhaustVariation[partyIndex]) : 0.0;
+		if (exhaustion) exhaustion->emplace(partyIndex,std::clamp(randomisedExhaustRate,0.,1.));
 		double sourcePreferenceFlow = voteShare > 5.0 && usesTacticalPreferenceFlow(partyIndex) ?
 			calculateEffectivePreferenceFlow(partyIndex, voteShare, true) : overallPreferenceFlow[partyIndex];
+		if (run.preferenceModel && run.preferenceModel->isActive()) {
+			auto const& priors = run.preferenceModel->districtClassicPriors(seatIndex);
+			if (priors.contains(partyIndex)) sourcePreferenceFlow = 100.*priors.at(partyIndex);
+		}
 		// Adjust the opening rate before the usual preference uncertainty.
 		// This same draw then supplies the major FP calculation and the
 		// relative source rates for the ranked count and live TPP estimates.
@@ -2543,6 +2553,8 @@ SimulationIteration::allocateMajorPartyFp(
 		currentExhaustRateEstimate = 0.0;
 	}
 	currentExhaustRateEstimate = std::clamp<double>(currentExhaustRateEstimate + exhaustBiasRate, 0.0, 1.0);
+	if (exhaustion) MajorPrimarySafeguard::matchDistrictExhaustion(
+		*exhaustion,seatFpVoteShare[seatIndex],currentExhaustRateEstimate);
 
 	double currentNonMajorTppShare = currentNonMajorFpShare * (1.0 - currentExhaustRateEstimate);
 
@@ -3165,6 +3177,7 @@ void SimulationIteration::solveTerminalFpReconciliation()
 	// Retain that trial's preference rates with its vote shares.
 	auto bestPreferenceSourceRates = preferenceSourceRates;
 	auto bestFlowCentres = preferenceFlowCentres;
+	auto bestExhaustion = openingExhaustion;
 	// The incoming aggregate correction has not yet been reconstructed against
 	// seat TPPs, so compare only complete candidate solutions with one another.
 	double bestError = std::numeric_limits<double>::infinity();
@@ -3269,6 +3282,7 @@ void SimulationIteration::solveTerminalFpReconciliation()
 			bestSeatTppMargins = partyOneNewTppMargin;
 			bestPreferenceSourceRates = preferenceSourceRates;
 			bestFlowCentres = preferenceFlowCentres;
+			bestExhaustion = openingExhaustion;
 			stagnantCycles = 0;
 		}
 		else {
@@ -3284,6 +3298,7 @@ void SimulationIteration::solveTerminalFpReconciliation()
 	partyOneNewTppMargin = std::move(bestSeatTppMargins);
 	preferenceSourceRates = std::move(bestPreferenceSourceRates);
 	preferenceFlowCentres = std::move(bestFlowCentres);
+	openingExhaustion = std::move(bestExhaustion);
 	calculateNewFpVoteTotals();
 }
 
@@ -3832,7 +3847,8 @@ void SimulationIteration::correctMajorPartyFpBias(
 // votes that reach Labor from an excluded Coalition partner. The seat FP map
 // still holds the combined Coalition primary here. Its separate aliases do
 // not supply extra ballots. An infeasible draw offers no basis for a trade.
-std::optional<LiveStatewidePreferences::Shares> SimulationIteration::fittedOpeningFlows(int s) const
+std::optional<LiveStatewidePreferences::Shares> SimulationIteration::fittedOpeningFlows(int s,
+	double* continuingDonorVotes) const
 {
 	auto donors = seatFpVoteShare[s];
 	donors.erase(CoalitionPartnerIndex);
@@ -3842,7 +3858,16 @@ std::optional<LiveStatewidePreferences::Shares> SimulationIteration::fittedOpeni
 	for (auto const& [party,primary] : donors)
 		rates.try_emplace(party,std::clamp(getAt(overallPreferenceFlow,party,50.)*.01,0.,1.));
 	double const excludedPartnerVotes = referenceLeakageFraction(s)*donors.at(Mp::Two);
-	if (!LiveFpTpp::anchorRates(donors,50.+partyOneNewTppMargin[s]-excludedPartnerVotes,rates)) return {};
+	double target = 50.+partyOneNewTppMargin[s];
+	if (!openingExhaustion.empty()) {
+		target = MajorPrimarySafeguard::continuingLaborVotes(donors,target,openingExhaustion[s]);
+		if (continuingDonorVotes) {
+			*continuingDonorVotes = 0.;
+			for (auto const& [party,votes] : donors)
+				if (!isMajor(party)) *continuingDonorVotes += votes;
+		}
+	}
+	if (!LiveFpTpp::anchorRates(donors,target-excludedPartnerVotes,rates)) return {};
 	return rates;
 }
 
@@ -3852,14 +3877,29 @@ std::optional<LiveStatewidePreferences::Shares> SimulationIteration::fittedOpeni
 // primaries and the corresponding preference rates from this draw.
 void SimulationIteration::reconcileLowMajorPrimaries()
 {
-	std::vector<MajorPrimarySafeguard::District> districts;
-	std::vector<int> seatIndices;
-	districts.reserve(seatFpVoteShare.size());
 	if (run.isLiveAutomatic() && LiveStatewidePreferences::includeDraw(iterationIndex,sim.getSettings().numIterations))
 		reportOpeningRates.resize(seatFpVoteShare.size());
+	// Federal regions represent states and territories with distinct primary
+	// projections. An exchange in one state should preserve that state's total.
+	// The regions of a state election share one statewide primary projection.
+	if (run.regionCode == "fed") {
+		for (int region = 0; region < project.regions().count(); ++region)
+			reconcileLowMajorPrimaries(run.seatLookup.regionSeats(region));
+	} else {
+		std::vector<int> statewide(project.seats().count());
+		std::iota(statewide.begin(),statewide.end(),0);
+		reconcileLowMajorPrimaries(statewide);
+	}
+}
+
+void SimulationIteration::reconcileLowMajorPrimaries(std::vector<int> const& balancingSeats)
+{
+	std::vector<MajorPrimarySafeguard::District> districts;
+	std::vector<int> seatIndices;
+	districts.reserve(balancingSeats.size());
 	auto const& laborCode = project.parties().viewByIndex(Mp::One).abbreviation;
 	auto const& liberalCode = project.parties().viewByIndex(Mp::Two).abbreviation;
-	for (int s = 0; s < project.seats().count(); ++s) {
+	for (int s : balancingSeats) {
 		auto const& fp = seatFpVoteShare[s];
 		int const on = safeguardSources[1];
 		if (!reportOpeningRates.empty() && fp.contains(on))
@@ -3869,9 +3909,12 @@ void SimulationIteration::reconcileLowMajorPrimaries()
 		// participate in an exchange with the rest of the state.
 		auto const& roster = run.runningParties[s];
 		auto const& past = run.pastSeatResults[s];
-		if (past.turnoutCount <= 0 || (!roster.empty() && (!contains(roster,laborCode) ||
-			(!contains(roster,liberalCode) && !contains(roster,std::string("NAT")))))) continue;
-		auto const fitted = fittedOpeningFlows(s);
+		bool const hasCoalition = contains(roster,liberalCode) ||
+			(run.natPartyIndex >= 0 && contains(roster,project.parties().viewByIndex(run.natPartyIndex).abbreviation));
+		if (past.turnoutCount <= 0 || (!roster.empty() && (!contains(roster,laborCode) || !hasCoalition))) continue;
+		if (!fp.contains(Mp::One) || !fp.contains(Mp::Two)) continue;
+		double continuing = 0.;
+		auto const fitted = fittedOpeningFlows(s,&continuing);
 		if (!fitted) continue;
 		seatIndices.push_back(s);
 		auto& district = districts.emplace_back();
@@ -3880,6 +3923,7 @@ void SimulationIteration::reconcileLowMajorPrimaries()
 		district.coalition = fp.at(Mp::Two);
 		district.leakage = referenceLeakageFraction(s);
 		district.laborTpp = 50.+partyOneNewTppMargin[s];
+		if (!openingExhaustion.empty()) district.continuingDonorVotes = continuing;
 		district.shoulder = 1.5*(4.+4.*variabilityUniform(0.,1.,s,0,uint32_t(VariabilityTag::MajorPrimarySafeguard)));
 		double const independent = std::max(getAt(fp,run.indPartyIndex,0.),getAt(fp,EmergingIndIndex,0.));
 		auto const& previous = past.fpVotePercent;
@@ -3891,6 +3935,7 @@ void SimulationIteration::reconcileLowMajorPrimaries()
 			for (size_t j = 0; j < safeguardSources.size(); ++j) {
 				if (party != safeguardSources[j]) continue;
 				district.sources[j] = {getAt(fp,party,0.),rate,preferenceFlowCentres[s][j],fitted->at(party)};
+				if (!openingExhaustion.empty()) district.sources[j].continuing = 1.-getAt(openingExhaustion[s],party,0.);
 			}
 		}
 	}
@@ -4062,6 +4107,10 @@ std::optional<double> SimulationIteration::projectLiveClassicTpp(int s, LiveFpTp
 	auto& saved = preferenceSourceRates[s];
 	PreferenceModel::Shares rates(saved.begin(),saved.end());
 	double const others = getAt(rates,OthersIndex,getAt(overallPreferenceFlow,OthersIndex,50.)*.01);
+	// A donor carved from Others may first appear after the baseline was saved.
+	// Use its configured starting flow until this draw has a sampled one.
+	if (run.preferenceModel && run.preferenceModel->isActive())
+		for (auto [party,rate] : run.preferenceModel->districtClassicPriors(s)) rates.try_emplace(party,rate);
 	auto includeSources = [&](auto const& ballots) {
 		for (auto const& [party,n] : ballots) rates.try_emplace(party,
 			std::clamp(getAt(overallPreferenceFlow,party,100*others)*.01,0.,1.));

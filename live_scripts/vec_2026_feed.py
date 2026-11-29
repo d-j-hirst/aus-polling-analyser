@@ -417,12 +417,16 @@ def check_election(feed):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['prepare', 'check-election', *RUN_IDS])
+    parser.add_argument('mode', choices=['prepare', 'list', 'check-election', *RUN_IDS])
     parser.add_argument('--watch', action='store_true', help='Poll once a minute. The trial finishes after its last scan at 20:30.')
     args = parser.parse_args(argv)
     if args.watch and args.mode not in RUN_IDS:
         parser.error('--watch is for collecting rehearsal or election results')
     feed = Container(os.environ.get('VEC_SAS_URL', ''))
+    if args.mode == 'list':
+        for name, (size, _) in sorted(feed.listing().items()):
+            print(f'{name} ({size:,} bytes)')
+        return
     if args.mode == 'check-election':
         check_election(feed)
         return

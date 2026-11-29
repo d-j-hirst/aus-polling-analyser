@@ -1,3 +1,17 @@
+## Modelling changes across elections
+
+Apply modelling changes to all elections by default, including historical
+replays and future elections. Discuss any exception with the user before
+applying it. An exception can be appropriate when a method needs substantial
+election-specific configuration, as with ranked preferences, or addresses a
+specific electoral circumstance, as with the 2026 SA declaration-vote baselines.
+Document the substantive reason for explicit inclusions and exclusions wherever
+it would otherwise be unclear to a reader.
+
+When configuration is required and missing, the forecast must warn the
+operator visibly when it runs. Identify the affected feature and the missing
+configuration in the run interface or console, even if the issue is also logged.
+
 ## Resource-intensive operations
 
 Do not run Stan models or other full Bayesian fitting jobs unless the user

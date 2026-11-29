@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from collections import defaultdict, deque
 from functools import lru_cache
 import math
+import re
 from pathlib import Path, PureWindowsPath
 import sys
 from .timezones import ZoneInfo
@@ -29,6 +30,12 @@ def pairs(value):
 
 
 def instant(text, zone):
+    # ECQ's source clock drops trailing zeros. The Python 3.8 uploader accepts
+    # three or six fractional digits. Padding preserves the instant and any
+    # explicit timezone offset, including for clocks such as 19:30:59.69653.
+    if '.' in text:
+        text = re.sub(r'^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d\.)(\d{1,5})(?=$|Z|[+-])',
+                      lambda m: m[1] + m[2].ljust(6, '0'), text)
     result = datetime.fromisoformat(text.replace('Z', '+00:00'))
     if result.tzinfo is None:
         result = result.replace(tzinfo=ZoneInfo(zone))
@@ -361,6 +368,8 @@ def evidence(numerical, run_folder=None):
             result.setdefault('fit_remaining_fp_percent', {})[key] = booth['fit_remaining_fp_percent']
         if booth.get('pending_coalition_tcp'):
             result.setdefault('pending_coalition_tcp', {})[key] = booth['pending_coalition_tcp']
+        if booth.get('ranked_tcp_benchmarks'):
+            result.setdefault('ranked_tcp_benchmarks', {})[key] = booth['ranked_tcp_benchmarks']
         counts['expected_remaining_fp'] = sum(counts['fp_votes_projected'].values())-sum(counts['fp_votes_current'].values())
         # Ordinary party IDs already agree. A prominent independent can instead
         # be counted under the commission's candidate ID and projected under the
@@ -373,6 +382,8 @@ def evidence(numerical, run_folder=None):
             if counted_id != projected_id and counted_id in counts['fp_votes_current'] and projected_id in counts['fp_votes_projected']:
                 counts['count_to_projection_ids'] = {counted_id: projected_id}
     for seat in analysis.get('seats', []):
+        if seat.get('ranked_benchmark_rates'):
+            result.setdefault('ranked_benchmark_rates', {})[seat['name']] = seat['ranked_benchmark_rates']
         # For a non-classic contest the simulator uses matched local FP/TCP
         # booths to estimate the share of other candidates' preferences going
         # to its focus candidate. Keep the actual fitted percentage and its
@@ -693,6 +704,8 @@ def compare(current, previous, history, current_evidence, previous_evidence, zer
                         reference_evidence=original_before, current_evidence=original_after)
                     if estimates:
                         event['rule_booth_tcp_estimates'] = estimates
+                        if (event['seat'], frozenset(estimates)) in ranked_pairs:
+                            event['ranked_fp_implied_tcp'] = estimates
                     if conflicting_benchmark:
                         event.pop('fp_share_minus_previous_expectation_pp', None)
                         if not any(old[key]['fp_votes_current'].values()):
@@ -718,7 +731,7 @@ def compare(current, previous, history, current_evidence, previous_evidence, zer
                             and reported in original_before.get('booth_tcp_bounds', {}).get(key, ())):
                         tcp_comparison = {'available': False, 'already_in_forecast': True,
                                           'reason': 'Both reported TCP tallies were already included in the earlier forecast.'}
-                    elif not tcp_comparison.get('available') and ranked_additions:
+                    elif ranked_additions:
                         mapped = count_context.mapped_tcp(new[key]) if key in new else None
                         addition = ranked_additions.get((key, frozenset(mapped or ())))
                         if addition:

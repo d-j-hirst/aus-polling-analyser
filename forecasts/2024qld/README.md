@@ -100,6 +100,90 @@ This prepares 256 turnout outcomes and eight per-snapshot count draws for the
 existing live interface. It performs no Stan fitting or forecast simulation.
 The normalized inputs and source hashes are retained in `live-inputs/`.
 
+## Ranked preferences
+
+The replay uses ranked preferences from its opening forecast. The question
+for each source party is how its original voters rank the candidates left in
+the count. A measured two-candidate split informs earlier exclusions as well
+as the final margin. The opening assumptions use evidence available by
+25 October 2024.
+
+| Original ballots | Higher preference | Alternative | Opening centre and evidence |
+| --- | --- | --- | --- |
+| ON | LNP | Labor | 66.2%, measured across 69 districts in 2020 |
+| Greens | Labor | LNP | 80.1%, measured across 70 districts |
+| KAP | LNP | Labor | 57.9%, measured across seven districts |
+| LNP | ON | Labor | 76.1%, measured across eight indicative counts |
+| Labor | LNP | ON | 57.6%, measured across five indicative counts |
+| Labor | Greens | LNP | 80.7%, measured in Maiwar |
+| Greens | Labor | ON | 75.8%, measured in three districts |
+| LNP | Labor | Greens | 60%, the Queensland project's existing estimate under Labor-first advice |
+| LNP | KAP | Labor | 83%, a rounded midpoint of Traeger (84.3%) and Cook (81.6%) |
+| Labor | KAP | LNP | 75%, the project's general estimate. The measured flows were 84.0% in Hill, 77.7% in Hinchinbrook and 54.7% in Warrego |
+
+An indicative count follows original ballots to the two candidates ECQ chose
+to count on election night. It can measure that comparison even when a
+different pair ultimately finishes first and second. The table gives prior
+centres. Each draw can vary the flows across the election and by district,
+and the classic flows reconcile with the projected district TPP.
+[2020 indicative counts by district](https://antonygreen.com.au/minor-party-preference-flows-at-the-2020-queensland-election/)
+and [2020 aggregate flows](https://antonygreen.com.au/analysis-of-the-2020-queensland-election-result/).
+
+KAP stands in eleven districts. The four measured incoming rates are used
+individually in Cook, Hill, Hinchinbrook and Traeger. The general estimates
+cover the other KAP contests. In Mirani, Stephen Andrew moved from ON to
+KAP, and the LNP card ranked ON second, Andrew fourth and Labor fifth. The
+profile uses the general party estimates there. How much of Andrew's 2020
+flow followed him to KAP was unknown. KAP also recommended the LNP in
+Townsville, Thuringowa and Mundingburra in 2024. The replay uses the measured
+2020 KAP starting flow in all three. The size of the change under that new
+recommendation is a source of uncertainty in those districts.
+[Andrew's change of party](https://www.abc.net.au/news/2024-09-14/queensland-election-miles-katter-kap-lnp/104347910),
+[LNP Mirani card](https://www.lnp.org.au/getmedia/cc6b408f-d013-4264-9405-4fbe344c0b87/HTV_Mirani.pdf)
+and [Katter's October announcement](https://www.indailyqld.com.au/news/archive/2024/10/02/they-need-to-be-taught-a-lesson-katter-reveals-plan-to-preference-lnp-for-first-time).
+
+The LNP recommended Labor ahead of the Greens in 2024. The 2020 South
+Brisbane count gave Labor 32.2% of LNP preferences under the opposite
+recommendation. That figure supplies the alternative profile only. The
+announced 2024 direction applies statewide.
+[Crisafulli's October announcement](https://www.abc.net.au/news/2024-10-01/election-campaign-underway-steven-miles-david-crisafulli/104417818).
+
+Full rankings also need an estimate of what happens with three rivals still
+standing. For major-party donors the six possible orders start equally
+weighted, then the calculation matches the two supplied pairwise splits.
+For ON and Greens, clean four-party exclusions give the first destination.
+Of 3,427 original ON ballots in Algester and Stretton, 1,897 went to the
+LNP, 858 to Labor and 672 to the Greens. Of 5,663 Greens ballots in Jordan
+and Woodridge, 3,618 went to Labor, 1,031 to the LNP and 1,014 to ON.
+The measured pairwise flows then constrain the ordering of the remaining
+candidates. Where a lower ordering remains unknown, either order starts
+equally likely. These small district samples warrant broad uncertainty.
+[ECQ's final 2020 distributions](https://resultsdata.elections.qld.gov.au/XMLData/publicResults_State2020_aurukun2020_Final.zip).
+
+Other official exclusions can include ballots inherited from candidates
+excluded earlier. The profile carries original and inherited counts
+separately in the KAP districts with comparable exclusions, and for returning
+Noosa independent Sandy Bolton. These local rounds receive half weight, a
+modelling assumption. For example, 1,333 of 2,461 ballots in Hinchinbrook's
+ON exclusion transferred to KAP ahead of both majors. Of the pile, 364
+ballots started with another candidate. The simulation varies where those
+inherited ballots went and preserves the draw's Labor–LNP split.
+
+Local counted TCP for a KAP finalist updates that district. The live model
+pools non-classic preference evidence between districts for pairs among the
+majors, Greens and ON. KAP finalist pairs remain district-specific. The
+statewide flow table and Forecast History show four comparisons. For
+Labor–LNP contests they show how Greens and ON voters divide. For LNP–KAP
+contests they show how Labor and ON voters divide. Each estimate covers
+projected first-preference voters for the source party across all districts
+where all three parties stand, however likely the pairing is in each district.
+
+Regenerate the profile from the repository root with the 2020 archive installed.
+
+```powershell
+.\analysis\.venv-win\Scripts\python.exe -B -m analysis.scripts.elections.prepare_qld_rankings downloads/turnout/qld/publicResults_State2020_aurukun2020_Final.zip analysis/Preferences/2024qld.json
+```
+
 ## Replay captures
 
 Store operator-supplied captures in

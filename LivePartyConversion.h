@@ -278,11 +278,17 @@ inline double returningIndependentFlow(Record const& history, double currentBase
 constexpr double CalibrationDistrictFlowSd = 5; // preference percentage points
 constexpr double CalibrationOtherFlowSd = 5; // unidentified other-party movement
 constexpr double TransferVarianceFloor = .5; // fraction of original shared variance
+// Working sample scale for learning a shared IND preference change. If IND
+// transfers could be measured directly, with no other error, 10,000 matched
+// IND ballots would give the count and the historical expectation equal say.
+// In real districts the transfers mix several parties and campaigns differ.
+constexpr double IndependentHalfWeightBallots = 10000.;
 
 struct MatchedAccount {
     double pool = 0, expected = 0, observed = 0, mismatch = 0;
     std::array<double,3> groups{}; // Greens, independents, all other non-finalists
     int locations = 0;
+    int rawIndependentBallots = 0;
 
     void add(LivePartialCount::Counts const& fp, LivePartialCount::Counts const& tcp,
         LivePartialCount::Flows const& flows, double offset, int coalition,
@@ -295,8 +301,10 @@ struct MatchedAccount {
         expected += quality*prediction;
         observed += quality*match->received;
         mismatch += quality*std::abs(LivePartialCount::total(fp)-LivePartialCount::total(tcp));
-        for (auto const& [party,votes] : fp) if (party != 0 && party != coalition)
+        for (auto const& [party,votes] : fp) if (party != 0 && party != coalition) {
             groups[party == greens ? 0 : (party >= independentStart ? 1 : 2)] += quality*votes;
+            if (party >= independentStart && party != greens) rawIndependentBallots += votes;
+        }
         ++locations;
     }
 
@@ -320,26 +328,58 @@ struct MatchedAccount {
 struct Calibration {
     LiveTppIntegration::Moments factors{{0,0},{{1,0},{0,1}}};
     std::vector<MatchedAccount> districts;
+    double independentBallots = 0, untaperedIndependentMean = 0;
 };
 
-inline Calibration calibrate(std::vector<MatchedAccount> accounts, double greensSd, double independentSd) {
+// Estimate how far the historical Greens, independent and other flows miss
+// the counted transfers, in units of each group's assumed flow spread. A
+// district supplies one mixed observation. All three groups are estimated
+// together because any of them could explain part of its difference.
+inline LiveTppIntegration::Moments fitMatchedTransfers(std::vector<MatchedAccount> const& accounts,
+    std::array<double,3> const& scales, double independentBallotScale) {
     using namespace LiveTppIntegration;
-    // Other-party uncertainty is a nuisance variable, not a Greens error.
-    // Mixed pools cannot uniquely identify group flows: joint fitting retains
-    // the resulting covariance instead of assigning the entire miss to Greens.
     Moments prior{{0,0,0},{{1-TransferVarianceFloor,0,0},{0,1-TransferVarianceFloor,0},{0,0,1}}};
     std::vector<Observation> observations;
-    for (auto const& account : accounts) if (account.pool > 0)
-        observations.push_back(account.observation({greensSd,independentSd,CalibrationOtherFlowSd}));
-    auto fit = prepare(std::move(prior), observations);
+    for (auto const& account : accounts) {
+        if (account.pool <= 0) continue;
+        auto row = account.observation(scales);
+        double const independentBallots = account.groups[1]; // already discounted for booth and history quality
+        if (independentBallots > 0 && independentBallotScale > 0) {
+            // Few matched IND ballots give this campaign little say about
+            // independents elsewhere. Add uncertainty to its mixed result
+            // in proportion to how much a change in IND flows could move it
+            // (row.h[1]). Additional IND votes strengthen this district's
+            // evidence in its own direction. Other districts keep their weights.
+            double const localFlowVariance = prior.covariance[1][1] * independentBallotScale / independentBallots;
+            row.variance += row.h[1] * row.h[1] * localFlowVariance;
+        }
+        observations.push_back(std::move(row));
+    }
+    return prepare(std::move(prior), observations).posterior;
+}
+
+inline Calibration calibrate(std::vector<MatchedAccount> accounts, double greensSd, double independentSd) {
     Calibration result;
     result.districts = std::move(accounts);
-    for (std::size_t i = 0; i < 2; ++i) {
-        result.factors.mean[i] = fit.posterior.mean[i];
-        for (std::size_t j = 0; j < 2; ++j)
-            result.factors.covariance[i][j] = fit.posterior.covariance[i][j]
-                + (i == j ? TransferVarianceFloor : 0);
-    }
+    for (auto const& district : result.districts) result.independentBallots += district.groups[1];
+    // Keep the usual Greens estimate and spread. For the shared independent
+    // correction only, repeat the fit with each district's own sample allowance.
+    std::array<double,3> const scales{greensSd, independentSd, CalibrationOtherFlowSd};
+    auto const standard = fitMatchedTransfers(result.districts, scales, 0);
+    auto const independent = result.independentBallots > 0
+        ? fitMatchedTransfers(result.districts, scales, IndependentHalfWeightBallots) : standard;
+    result.untaperedIndependentMean = standard.mean[1];
+    result.factors.mean = {standard.mean[0], independent.mean[1]};
+
+    // The safeguarded fit also measures how much the two errors can offset
+    // one another in mixed counts. Keep that correlation when restoring the
+    // usual Greens spread. Then return the separate, unlearnable allowance
+    // for each party when applying these estimates to unallocated ballots.
+    double const greenSpreadRatio = std::sqrt(standard.covariance[0][0] / independent.covariance[0][0]);
+    double const sharedCovariance = independent.covariance[0][1] * greenSpreadRatio;
+    result.factors.covariance = {
+        {standard.covariance[0][0] + TransferVarianceFloor, sharedCovariance},
+        {sharedCovariance, independent.covariance[1][1] + TransferVarianceFloor}};
     return result;
 }
 

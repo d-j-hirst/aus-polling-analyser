@@ -207,6 +207,29 @@ void testMatchedCalibration() {
     assert(positive.factors.covariance[0][0] >= TransferVarianceFloor);
     close(positive.factors.mean[1],0); // No independent exposure, no attribution.
     close(positive.factors.covariance[1][1],1);
+    // Twenty thousand ballots at half quality give this district a sample
+    // of ten thousand. Check the extra observation variance and both party
+    // spreads against an independently constructed one-district fit.
+    MatchedAccount matched;
+    matched.add({{0,20000},{1,20000},{2,2000},{100000,20000}},{{0,35000},{1,27000}},
+        {{0,1.},{1,0.},{2,.8},{100000,.5}},0,1,2,100000,.5);
+    auto half = calibrate({matched},2,5);
+    assert(matched.rawIndependentBallots == 20000);
+    close(half.independentBallots,10000);
+    assert(half.untaperedIndependentMean < 0.);
+    LiveTppIntegration::Moments prior{{0,0,0},{{.5,0,0},{0,.5,0},{0,0,1}}};
+    auto observation = matched.observation({2,5,CalibrationOtherFlowSd});
+    auto fit = LiveTppIntegration::prepare(prior,{observation}).posterior;
+    observation.variance += .5 * observation.h[1] * observation.h[1];
+    auto safeguarded = LiveTppIntegration::prepare(prior,{observation}).posterior;
+    close(half.untaperedIndependentMean,fit.mean[1]);
+    close(half.factors.mean[0],fit.mean[0]);
+    close(half.factors.mean[1],safeguarded.mean[1]);
+    close(half.factors.covariance[0][0],fit.covariance[0][0]+TransferVarianceFloor);
+    close(half.factors.covariance[1][1],safeguarded.covariance[1][1]+TransferVarianceFloor);
+    close(half.factors.covariance[0][1],safeguarded.covariance[0][1]
+        *std::sqrt(fit.covariance[0][0]/safeguarded.covariance[0][0]));
+    close(half.factors.covariance[1][0],half.factors.covariance[0][1]);
     // One district with hundreds of booths still supplies one district-level
     // observation. Replicating an identical account's vote size cannot erase
     // the 5-point district variation allowance or population-transfer floor.
@@ -225,9 +248,35 @@ void testMatchedCalibration() {
     close(partial.pool,low.pool); // Partial/unmatched current cohorts excluded.
 }
 
+void testDistrictIndependentBallotEvidence() {
+    // A small campaign with unusually strong Labor transfers is followed
+    // by a larger one whose transfers meet their own historical expectation.
+    // Its ballots must strengthen the evidence for a smaller national shift.
+    auto independentCount = [](int ballots, int transfersToLabor) {
+        MatchedAccount account;
+        account.add({{0,1000},{1,1000},{100000,ballots}},
+            {{0,1000+transfersToLabor},{1,1000+ballots-transfersToLabor}},
+            {{0,1},{1,0},{100000,.5}},0,1,2,100000,1);
+        return account;
+    };
+    auto small = independentCount(200,150);
+    auto large = independentCount(1800,900);
+    auto first = calibrate({small},2,5);
+    auto combined = calibrate({small,large},2,5);
+    assert(first.factors.mean[1] < combined.factors.mean[1] && combined.factors.mean[1] < 0.);
+    assert(combined.factors.covariance[1][1] < first.factors.covariance[1][1]);
+    close(calibrate({large,small},2,5).factors.mean[1],combined.factors.mean[1]);
+    // At the very same total sample, putting the stronger Labor transfers
+    // in the larger campaign should move the national estimate further.
+    auto reversed = calibrate({independentCount(200,100),independentCount(1800,1350)},2,5);
+    close(combined.independentBallots,reversed.independentBallots);
+    assert(reversed.factors.mean[1] < combined.factors.mean[1]);
+}
+
 int main() {
     testHistoricalCategoryConsistency();
     testMatchedCalibration();
+    testDistrictIndependentBallotEvidence();
     testHistorySelection();
     testStrengthAndHistoricalOffsets();
     testExceptionalHistoricalResidual();

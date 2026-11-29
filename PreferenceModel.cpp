@@ -426,6 +426,25 @@ struct RecipientComparison {
 	double ahead;
 };
 
+// Conditional on one order of the already ranked parties, find the chance
+// that the additional candidate appears in each gap, including first and
+// last. This is the same relative-appeal calculation as the ordinary count.
+void recipientPlacements(Ranking const& ranking, int recipient, Shares const& weights,
+	std::span<double> placements)
+{
+	double remainingRate = 0.0;
+	for (int candidate : ranking.order) remainingRate += weights.at(candidate);
+	double const recipientRate = weights.at(recipient);
+	double survival = 1.0;
+	for (std::size_t i = 0; i < ranking.order.size(); ++i) {
+		double const before = recipientRate / (remainingRate + recipientRate);
+		placements[i] = survival * before;
+		survival *= 1.0 - before;
+		remainingRate -= weights.at(ranking.order[i]);
+	}
+	placements.back() = survival;
+}
+
 // Spell out all possible positions for a recipient while keeping the order
 // of the other candidates. The weights describe relative appeal for the
 // source's voters, using the same placement probabilities as the ordinary
@@ -440,19 +459,9 @@ Rankings expandRecipient(Rankings const& rankings, int recipient, Shares const& 
 	Rankings expanded;
 	expanded.reserve(rankings.size() * (rankings.front().order.size() + 1));
 	std::vector<double> placements(rankings.front().order.size() + 1);
-	double const recipientRate = weights.at(recipient);
 	for (auto const& ranking : rankings) {
 		if (ranking.fraction == 0.0) continue;
-		double remainingRate = 0.0;
-		for (int candidate : ranking.order) remainingRate += weights.at(candidate);
-		double survival = 1.0;
-		for (std::size_t i = 0; i < ranking.order.size(); ++i) {
-			double const before = recipientRate / (remainingRate + recipientRate);
-			placements[i] = survival * before;
-			survival *= 1.0 - before;
-			remainingRate -= weights.at(ranking.order[i]);
-		}
-		placements.back() = survival;
+		recipientPlacements(ranking, recipient, weights, placements);
 		if (comparison) {
 			auto const split = position(ranking, comparison->opponent) + 1;
 			auto reweight = [](std::span<double> side, double target) {
@@ -466,6 +475,54 @@ Rankings expandRecipient(Rankings const& rankings, int recipient, Shares const& 
 		for (std::size_t i = 0; i < placements.size(); ++i) {
 			addPlacement(expanded, ranking, recipient, i, placements[i]);
 		}
+	}
+	return expanded;
+}
+
+// Some voters give a named minor party less support against particular
+// opponents than its usual ideological position suggests. Start from this
+// draw's ordinary placement probabilities. For each opponent, count only
+// the ballots placing the minor immediately ahead of them. For example,
+// moving VS just below Labor on those ballots also preserves their choice
+// between VS and Greens. Limit each reduction to the ballots available.
+Rankings insertWithReducedFlows(Rankings const& rankings, int recipient, Shares const& weights,
+	Shares const& reductions, Shares const& primaries)
+{
+	// The generic core can include an absent opponent. A genuine ballot
+	// entry, including a confirmed candidate with zero reported FP, is
+	// sufficient for this comparison. With no such opponent, keep the
+	// ordinary implicit placement of the minor party.
+	if (std::ranges::none_of(reductions, [&](auto const& entry) { return primaries.contains(entry.first); }))
+		return rankings;
+	std::vector<std::vector<double>> placements(rankings.size());
+	Shares eligible;
+	for (std::size_t i = 0; i < rankings.size(); ++i) {
+		auto const& ranking = rankings[i];
+		placements[i].resize(ranking.order.size() + 1);
+		recipientPlacements(ranking, recipient, weights, placements[i]);
+		for (std::size_t j = 0; j < ranking.order.size(); ++j)
+			eligible[ranking.order[j]] += ranking.fraction * placements[i][j];
+	}
+	Shares movingFraction;
+	for (auto const& [opponent, reduction] : reductions) {
+		double const available = share(eligible, opponent);
+		if (primaries.contains(opponent) && available > 0.0)
+			movingFraction[opponent] = std::min(1.0, reduction / available);
+	}
+	Rankings expanded;
+	expanded.reserve(rankings.size() * placements.front().size());
+	for (std::size_t i = 0; i < rankings.size(); ++i) {
+		auto const& ranking = rankings[i];
+		auto& gaps = placements[i];
+		// Work from the last gap backwards so each transfer uses its
+		// original ballots. A ballot can move down exactly one place.
+		for (std::size_t j = ranking.order.size(); j > 0; --j) {
+			double const moved = gaps[j - 1] * share(movingFraction, ranking.order[j - 1]);
+			gaps[j - 1] -= moved;
+			gaps[j] += moved;
+		}
+		for (std::size_t j = 0; j < gaps.size(); ++j)
+			addPlacement(expanded, ranking, recipient, j, gaps[j]);
 	}
 	return expanded;
 }
@@ -801,9 +858,10 @@ std::optional<Model> Model::load(std::istream& input, Roles roles,
 	auto const document = json::parse(input);
 	auto const mode = document.at("mode").get<std::string>();
 	if (mode == "off") return std::nullopt;
+	int const schema = document.at("schema_version").get<int>();
 	if ((mode != "compare" && mode != "active" && mode != "live_trial") ||
-		document.at("schema_version").get<int>() != 1) {
-		throw std::invalid_argument("Expected schema_version 1 and preference mode off, compare, active or live_trial.");
+		(schema != 1 && schema != 2)) {
+		throw std::invalid_argument("Expected schema_version 1 or 2 and preference mode off, compare, active or live_trial.");
 	}
 
 	Model model;
@@ -962,6 +1020,15 @@ std::optional<Model> Model::load(std::istream& input, Roles roles,
 	// A public flow is the share of the first party's voters preferring the
 	// second named party to the third. Elections may select just the contests
 	// with meaningful evidence. This list only selects rows for publication.
+	if (document.contains("live_category_fp_party")) {
+		// The project nominates a named minor party whose prior was pooled
+		// with Others. Compare matched districts' day, early and postal FP
+		// counts once the live feed has separately identified those voters.
+		int party = historyParty(document.at("live_category_fp_party"));
+		if (std::ranges::find(mainRoles,party)!=mainRoles.end() || party==roles.independent || party==roles.national)
+			throw std::invalid_argument("The category FP party must be a separately registered minor party.");
+		model.categoryFpParty = party;
+	}
 	if (document.contains("live_report_flows")) {
 		auto const& rows = document.at("live_report_flows");
 		if (!rows.is_array()) throw std::invalid_argument("Expected a list of live preference flows.");
@@ -976,8 +1043,65 @@ std::optional<Model> Model::load(std::istream& input, Roles roles,
 			selected.push_back(flow);
 		}
 	}
+	// A separately modelled minor party usually receives preferences according
+	// to its general appeal. When the prior election measured a major party's
+	// ballots against that recipient and a specific opponent, centre this
+	// comparison directly. Other positions in each ranking remain uncertain.
+	auto readAdditionalFlows = [&](json const& rows) {
+		Context::AdditionalFlows result;
+		if (!rows.is_array()) throw std::invalid_argument("Expected a list of additional party flows.");
+		if (!rows.empty() && schema < 2)
+			throw std::invalid_argument("Additional party flows require preference schema version 2.");
+		for (auto const& row : rows) {
+			int const donor = historyParty(row.at("donor"));
+			int const recipient = historyParty(row.at("recipient"));
+			int const opponent = historyParty(row.at("opponent"));
+			double const rate = row.at("share");
+			// Major-party ballots already rank the opposite major, Greens and
+			// (where present) One Nation. A new recipient occupies a position
+			// relative to one of them without changing their relative order.
+			if ((donor != roles.labor && donor != roles.liberal) ||
+				std::ranges::find(mainRoles, recipient) != mainRoles.end() || donor == opponent ||
+				(opponent != roles.labor && opponent != roles.liberal && opponent != roles.greens && opponent != roles.oneNation) ||
+				!fraction(rate) || !result.emplace(std::pair{donor, recipient}, Context::AdditionalFlow{opponent, rate}).second)
+				throw std::invalid_argument("Invalid or repeated additional party flow.");
+		}
+		return result;
+	};
+	auto const commonAdditional = readAdditionalFlows(document.value("additional_party_flows", json::array()));
+	// A measured absolute share can set one comparison directly. Weaker
+	// evidence can instead support reducing a generic share against one
+	// or more opponents. Each reduction is in percentage points of the
+	// original donor ballots, irrespective of the recipient's primary vote.
+	auto const reductions = document.value("additional_party_flow_reductions", json::array());
+	if (!reductions.is_array() || (!reductions.empty() && schema < 2))
+		throw std::invalid_argument("Additional party flow reductions need a list and preference schema version 2.");
+	decltype(Context::recipientReductions) commonReductions;
+	for (auto const& row : reductions) {
+		int const donor = historyParty(row.at("donor"));
+		int const recipient = historyParty(row.at("recipient"));
+		auto const& opponents = row.at("reduction_pp");
+		if ((donor != roles.labor && donor != roles.liberal) || recipient < 0 ||
+			std::ranges::find(mainRoles, recipient) != mainRoles.end() ||
+			!opponents.is_object() || opponents.empty())
+			throw std::invalid_argument("Expected a major donor, named minor recipient and flow reductions by opponent.");
+		auto [entry, inserted] = commonReductions.try_emplace({donor, recipient});
+		if (!inserted || commonAdditional.contains(entry->first))
+			throw std::invalid_argument("Conflicting statewide additional party flows for the same donor and recipient.");
+		for (auto const& [code, amount] : opponents.items()) {
+			int const opponent = historyParty(code);
+			if (donor == opponent || (opponent != roles.labor && opponent != roles.liberal &&
+				opponent != roles.greens && opponent != roles.oneNation) || !amount.is_number())
+				throw std::invalid_argument("Invalid opponent or reduction in additional party flows.");
+			double const reduction = amount.get<double>() / 100.0;
+			if (!fraction(reduction) || reduction == 0.0 || !entry->second.emplace(opponent, reduction).second)
+				throw std::invalid_argument("Each flow reduction must be unique and between zero and 100 percentage points.");
+		}
+	}
 	for (auto const& district : districts) {
 		Context context;
+		context.additionalFlows = commonAdditional;
+		context.recipientReductions = commonReductions;
 		context.otherCandidates = district.otherCandidates;
 		context.regional = district.regional.value_or(false);
 		context.highIndependentFlow = district.coalitionHeld;
@@ -990,6 +1114,24 @@ std::optional<Model> Model::load(std::istream& input, Roles roles,
 		}
 		auto const found = overrides.find(district.name);
 		if (found != overrides.end()) {
+			if (found->contains("classic_donor_priors")) {
+				// A party can lack a statewide polling trend and still have
+				// useful local preference history. This fraction of its original
+				// ballots is a starting assumption before live evidence.
+				auto const& priors = found->at("classic_donor_priors");
+				if (!priors.is_object()) throw std::invalid_argument("Expected district classic donor priors in " + district.name);
+				for (auto const& [code, value] : priors.items()) {
+					int donor = historyParty(code);
+					double rate = value.get<double>();
+					if (donor == roles.labor || donor == roles.liberal || donor == roles.national ||
+						!fraction(rate) || !context.classicPriors.emplace(donor,rate).second)
+						throw std::invalid_argument("Invalid district classic donor prior in " + district.name);
+				}
+			}
+			if (found->contains("additional_party_flows")) {
+				for (auto const& [parties, flow] : readAdditionalFlows(found->at("additional_party_flows")))
+					context.additionalFlows.insert_or_assign(parties, flow);
+			}
 			context.liveTrial = found->value("live_trial", false);
 			auto const advice = found->value("liberal_advice", std::string("unknown"));
 			if (advice == "labor_first") context.advice = Advice::LaborFirst;
@@ -1909,6 +2051,15 @@ std::vector<Model::SourceProfile> Model::buildSourceProfiles(int district,
 		for (int const id : rankings.front().order) {
 			weights.try_emplace(id, 1.0);
 		}
+		for (auto const& [parties, flow] : context.additionalFlows) {
+			auto const [donor, recipient] = parties;
+			// A public reference can include a confirmed finalist with zero
+			// current FP. The ballot still establishes their eligibility.
+			if (source.id != donor || !weights.contains(recipient) ||
+				position(rankings.front(), recipient) != rankings.front().order.size()) continue;
+			double const ahead = sampleFallback(flow.share, district, donor, 213, election, localSeed);
+			rankings = expandRecipient(rankings, recipient, weights, RecipientComparison{flow.opponent, ahead});
+		}
 		// A Coalition source can prefer an independent for reasons that
 		// differ from its view of Labor. The configured independent–Labor
 		// split gives only one comparison. Let the normal preference weights
@@ -1952,6 +2103,16 @@ std::vector<Model::SourceProfile> Model::buildSourceProfiles(int district,
 		if (!context.historicalTransfers.empty()) {
 			applyHistoricalTransfer(rankings, weights, district, source.id, independent, primaries,
 				election, namedIndependentMatches, localSeed);
+		}
+		// Apply this only to a donor's generic placement for a candidate
+		// on the ballot. A district-specific direct placement, including an
+		// observed ranking, takes precedence. Fix the positions here so all
+		// later exclusions and booth reference queries use the same orders.
+		for (auto const& [parties, reductions] : context.recipientReductions) {
+			auto const [donor, recipient] = parties;
+			if (source.id == donor && weights.contains(recipient) &&
+				position(rankings.front(), recipient) == rankings.front().order.size())
+				rankings = insertWithReducedFlows(rankings, recipient, weights, reductions, primaries);
 		}
 		bool const usesCoalitionSlot = outsideCoalition && !explicitCoalitionPartners;
 		BallotRankings prepared{RankingProfile(std::move(rankings), std::move(weights)), usesCoalitionSlot};

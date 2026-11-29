@@ -133,6 +133,11 @@ mismatches add uncertainty. Partial or non-classic TCP cannot train this fit;
 the existing historical-flow reliability rules also apply. Only the current
 effective account is used; no additional snapshot memory is required.
 
+For the independent estimate, each district's own sample of matched independent
+ballots also limits how precisely it can inform the shared flow. The Greens
+estimate uses the usual district weights. The [district ballot safeguard](live-tpp-composition.md#how-matched-independent-preferences-inform-other-districts)
+describes the 10,000-ballot scale and the diagnostics.
+
 Half of the original shared variance remains unlearnable from these classic
 matches, allowing for different non-classic campaigns. Thus the initial SDs are
 still 2 Greens and 5 independent flow points; even abundant evidence cannot

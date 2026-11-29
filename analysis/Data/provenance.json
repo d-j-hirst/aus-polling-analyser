@@ -4,7 +4,7 @@
   "folder": ".",
   "description": "Authored polling, election, modelling and seat-analysis inputs.",
   "created_at_utc": "2026-07-23T23:19:50Z",
-  "updated_at_utc": "2026-11-27T10:22:55Z",
+  "updated_at_utc": "2026-11-27T23:46:55Z",
   "categories": {
     "election_catalogue": {
       "description": "Known elections and their polling periods.",
@@ -88,7 +88,7 @@
         "poll-data-*.csv"
       ],
       "exclude_patterns": [],
-      "semantic_revision": 111,
+      "semantic_revision": 112,
       "files": {
         "poll-data-fed.csv": {
           "sha256": "7b3190c6f541379ac21c2b75aa4ec2915b23c8902bbda2d0ad0f15727b97035d",
@@ -111,9 +111,9 @@
           "recorded_mtime_utc": "2026-09-03T06:19:32.111274Z"
         },
         "poll-data-vic.csv": {
-          "sha256": "dc991f46077831a5e10646948d313255f59b145be7597b4b9c363091be8f0179",
-          "size_bytes": 39153,
-          "recorded_mtime_utc": "2026-11-27T10:22:08.125186Z"
+          "sha256": "a4db1bcfbe53365e70ab52aba5aaf23f6d064967ef17efb4331fa4c0115e9b44",
+          "size_bytes": 39249,
+          "recorded_mtime_utc": "2026-11-27T11:19:06.914129Z"
         },
         "poll-data-wa.csv": {
           "sha256": "8bd03e93c1e0671a0a9c0485e5979e5af2b6a95d4eb5ab0f341db090a9bb3d0e",
@@ -2683,9 +2683,30 @@
             "parties": [],
             "stages": []
           }
+        },
+        {
+          "id": "20261127T112028Z-new_polling-raw-poll-data-f95e6df5",
+          "recorded_at_utc": "2026-11-27T11:20:28Z",
+          "change_type": "new_polling",
+          "magnitude": "data-modifying",
+          "affects_outputs": true,
+          "semantic_revision": 112,
+          "provenance_revision": 112,
+          "summary": "Lighthouse poll",
+          "files": [
+            "poll-data-vic.csv"
+          ],
+          "scope": {
+            "all": false,
+            "elections": [
+              "2026vic"
+            ],
+            "parties": [],
+            "stages": []
+          }
         }
       ],
-      "provenance_revision": 111
+      "provenance_revision": 112
     },
     "poll_model_configuration": {
       "description": "Party coverage, discontinuities and sampling settings used by fp_model.py.",
@@ -2823,12 +2844,12 @@
         "preference-estimates.csv"
       ],
       "exclude_patterns": [],
-      "semantic_revision": 2,
+      "semantic_revision": 3,
       "files": {
         "preference-estimates.csv": {
-          "sha256": "f5591f1e7b1cfd485cf1de3d80bfa069395fc3baddbdbdeb23a23a08faf5e5da",
-          "size_bytes": 5781,
-          "recorded_mtime_utc": "2026-11-22T04:23:42.520956Z"
+          "sha256": "8040996ef6e5cc749d94b7dbd28a9123e27e14e18fbc1b5e40974a62863fd5f8",
+          "size_bytes": 5802,
+          "recorded_mtime_utc": "2026-11-27T23:45:51.813427Z"
         }
       },
       "events": [
@@ -2894,9 +2915,33 @@
             ],
             "stages": []
           }
+        },
+        {
+          "id": "20261127T234655Z-coverage_extension-preference-estimates-ea956c00",
+          "recorded_at_utc": "2026-11-27T23:46:55Z",
+          "change_type": "coverage_extension",
+          "magnitude": "data-modifying",
+          "affects_outputs": true,
+          "semantic_revision": 3,
+          "provenance_revision": 3,
+          "summary": "Use the 2020 ECQ indicative KAP flow to Labor in 2024 Queensland classic counts.",
+          "files": [
+            "preference-estimates.csv"
+          ],
+          "scope": {
+            "all": false,
+            "elections": [
+              "2024qld"
+            ],
+            "parties": [
+              "@TPP",
+              "KAP FP"
+            ],
+            "stages": []
+          }
         }
       ],
-      "provenance_revision": 2
+      "provenance_revision": 3
     },
     "prior_result_inputs": {
       "description": "Summarised previous-election results used as polling and regional-model priors.",

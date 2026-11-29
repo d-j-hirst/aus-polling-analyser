@@ -105,7 +105,9 @@ private:
 	void prepareIndependentLikePreferences();
 	void prepareRunningParties();
 	void prepareGroupedFpDistricts();
-	void preparePreferenceModel();
+	// Explicitly choosing the legacy count is valid. Return false only if
+	// there are no settings for this election and the operator should be told.
+	bool preparePreferenceModel();
 	void calculateIndEmergenceModifier();
 	std::string const& inputFile(SimulationInputs::File file) const;
 

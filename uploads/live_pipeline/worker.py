@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 import time
 
-from . import activity, commentary, comparisons, reporting_days, rule_commentary, seat_alerts, tcp_reporting
+from . import activity, category_deviations, commentary, comparisons, reporting_days, rule_commentary, seat_alerts, tcp_reporting
 from .storage import atomic, fingerprint, read
 from .run_settings import check_trial_options
 from .vote_type_names import VoteTypeNames
@@ -34,9 +34,10 @@ def public_run(config):
 
 
 class Processor:
-    def __init__(self, folder, settings=None, client=None):
+    def __init__(self, folder, settings=None, client=None, *, local_category_display=False):
         self.folder = Path(folder)
         self.config = read(self.folder / 'run.json')
+        self.local_category_display = local_category_display
         check_trial_options(self.config, commentary=settings)
         self.local_trial = self.config.get('local_trial', False)
         self.vote_type_names = VoteTypeNames(self.config['election'])
@@ -204,6 +205,9 @@ class Processor:
                 # explanatory evidence has been fully materialised.
                 evidence = comparisons.evidence(numerical, self.folder)
                 full = comparisons.summary(numerical, self.folder)
+                category_rows = category_deviations.forecast_rows(evidence, numerical['report'], self.vote_type_names.names)
+                if category_rows:
+                    full['vote_category_deviations'] = category_rows
                 # Store the call's first forecast alongside the current winners.
                 # Every comparison window and a restarted uploader then read the
                 # same history, even if the earlier package is still uploading.
@@ -479,6 +483,8 @@ class Processor:
                 results[window] = dict(results[window], seat_call_changes=group['seat_call_changes'])
         summary = self.load_summary(numerical['forecast_id'])
         report = dict(numerical['report'])
+        if self.local_category_display and summary.get('vote_category_deviations'):
+            report['voteCategoryDeviations'] = summary['vote_category_deviations']
         if summary.get('seat_calls'):
             report['seatCalls'] = summary['seat_calls']
         if summary.get('booth_warnings'):

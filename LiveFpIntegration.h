@@ -286,9 +286,9 @@ inline double ordinaryRemainingShare(LiveData::FpBoothComparison const& b,
     // A ballot candidate with no prior of their own or allocated from Others
     // has only the booth distribution. Usually both sources supply a draw.
     if (!b.priorCentre) return boothRemaining;
-    // A complete early centre updates all candidates together. Let it reduce
-    // their prior variation only as far as its sample supports a change in
-    // their expected shares. Ordinary returns still supply their own precision.
+    // A complete early centre updates all candidates together. Use its
+    // cautious cross-type response to tighten district-wide variation,
+    // even when other early centres respond more strongly in the joint fit.
     if (b.fittedRemaining && b.ppvcEvidenceFraction > 0)
         precision = std::lerp(precision,b.jointResponse,b.ppvcEvidenceFraction);
     double const boothOdds = logOdds(boothRemaining);

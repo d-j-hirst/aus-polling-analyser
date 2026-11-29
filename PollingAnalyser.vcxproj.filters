@@ -852,6 +852,9 @@
     <ClInclude Include="LiveFpTpp.h">
       <Filter>Header Files\Process Objects\Live</Filter>
     </ClInclude>
+    <ClInclude Include="LiveMinorCategory.h">
+      <Filter>Header Files\Process Objects\Live</Filter>
+    </ClInclude>
     <ClInclude Include="LivePreparation.h">
       <Filter>Header Files\Process Objects\Live</Filter>
     </ClInclude>
@@ -955,6 +958,9 @@
       <Filter>Header Files\Process Objects\Live</Filter>
     </ClInclude>
     <ClInclude Include="LivePartyConversion.h">
+      <Filter>Header Files\Process Objects\Live</Filter>
+    </ClInclude>
+    <ClInclude Include="LiveCategoryReversion.h">
       <Filter>Header Files\Process Objects\Live</Filter>
     </ClInclude>
     <ClInclude Include="LiveHistoricalPreferences.h">

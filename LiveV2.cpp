@@ -49,8 +49,6 @@ constexpr double PreferenceFlowObsWeightStrength = 200.0;
 // genuine unanimous pool can be weak information without being a data error.
 // This vote-scale threshold controls notices only, not the reliability fade.
 constexpr double HistoricalPreferenceWarningVotes = 10;
-constexpr double PreviousTotalVotesGuess = 500.0;
-constexpr double HospitalBoothVotesGuess = 50.0;
 constexpr double DifferentSeatRelevanceModifier = 0.1;
 // Effective breadth scale for the retained inferred-TPP bias diagnostic.
 constexpr double NonClassicBiasEffectiveBoothScale = 5.0;
@@ -1023,19 +1021,22 @@ LiveV2::Election::Election(Results2::Election const& previousElection, Results2:
   calculateDeviationsFromBaseline();
   aggregate();
   determineSpecificDeviations();
-  measureFpBoothTypeBiases();
-  measureTppBoothTypeBiases();
   calculateNationalsProportions();
   calculateTcpPreferenceFlows();
   prepareReturningIndependentFlows(independentTcpMatches);
   preparePreferenceCohorts(previousElection, currentElection, preferenceHistory);
   prepareTurnout(currentElection, std::move(turnoutInput));
+  // The election-wide comparison needs the projected size of each outstanding
+  // ordinary booth. The turnout model is independent of party composition.
+  measureTppBoothTypeBiases();
+  measureFpBoothTypeBiases();
   reportLimitedHistoricalPreferenceEvidence(currentElection.sourceTime);
   prepareNewVoteContexts();
   prepareFinalResults(previousElection,currentElection);
   preparePreferenceCountObservations(previousElection,currentElection);
   auto blindFp = recomposeVoteCounts();
   prepareFpEvidence(declarations);
+  prepareMinorCategoryTargets();
   if (run.getSnapshotInput() && run.getSnapshotInput()->jointFpTrial)
     prepareFpSupportGradients(blindFp);
   refreshFpEvidenceProjections();
@@ -1235,6 +1236,35 @@ std::vector<PreferenceModel::Source> Election::preferenceSources(std::map<int,do
   return sources;
 }
 
+// Divide one booth into the same three groups for the simulation and for
+// later comparisons with its forecast. The pending voters have known FP.
+// The future voters have an estimated mix, including a separate estimate
+// for the next batch at a partially counted service such as Postal.
+Election::RankedBoothPools Election::rankedBoothPools(Booth const& booth, Seat const& seat,
+  PreferenceModel::Pair pair) const {
+  RankedBoothPools pools;
+  auto const& n = booth.node;
+  bool const matching = n.tcpVotesCurrent.size() == 2 && n.tcpVotesCurrent.contains(pair[0]) &&
+    n.tcpVotesCurrent.contains(pair[1]) && n.totalTcpVotesCurrent() > 0;
+  if (matching) {
+    auto const bounds = booth.tcpLowerBounds();
+    pools.countedFirst = bounds.at(pair[0]);
+    pools.countedSecond = bounds.at(pair[1]);
+  }
+  pools.pending = LivePreferenceLearning::pendingPrimaries(n.fpVotesCurrent,booth.preferenceEvidence,
+    pair,pools.countedFirst+pools.countedSecond,matching && booth.hasTcpRevision());
+  if (booth.receivesFpBatches()) {
+    double const extra = std::max(0.,n.totalFpVotesProjected()-n.totalFpVotesCurrent());
+    for (auto const& [party,share] : booth.futureFpShares) pools.future[party] = share*extra;
+  } else {
+    for (auto const& [party,votes] : n.fpVotesProjected) {
+      int const original = party == run.indPartyIndex ? seat.liveIndependentPartyIndex : party;
+      pools.future[party] = std::max(0.,votes-LivePartialCount::value(n.fpVotesCurrent,original));
+    }
+  }
+  return pools;
+}
+
 void Election::preparePreferenceLearning(Results2::Election const& previousElection,
   Results2::Election const& currentElection, LiveInputRecovery::PairPreferenceHistory const& history) {
   if (history.empty() || !run.preferenceModel || !run.preferenceModel->isActive() ||
@@ -1344,38 +1374,20 @@ void Election::preparePreferenceLearning(Results2::Election const& previousElect
         auto const& n = booth.node;
         int const category = preferenceCategory(booth);
         auto& projection = account.categories[category];
-        bool const matchingTcp = n.tcpVotesCurrent.size() == 2 &&
-          n.tcpVotesCurrent.contains(pair[0]) && n.tcpVotesCurrent.contains(pair[1]) &&
-          n.totalTcpVotesCurrent() > 0;
-        double counted = 0;
-        if (matchingTcp) {
-          auto bounds = booth.tcpLowerBounds();
-          account.countedFirst += bounds.at(pair[0]);
-          account.countedSecond += bounds.at(pair[1]);
-          counted = bounds.at(pair[0]) + bounds.at(pair[1]);
-        }
+        auto const pools = rankedBoothPools(booth,seat,pair);
+        account.countedFirst += pools.countedFirst;
+        account.countedSecond += pools.countedSecond;
+        double const counted = pools.countedFirst+pools.countedSecond;
         account.excessTcp += std::max(0.0,counted-n.totalFpVotesCurrent());
         for (auto const& [party,votes] : n.fpVotesCurrent)
           account.reportedFp[preferenceModelParty(party,seat)] += votes;
-        auto const pending = pendingPrimaries(n.fpVotesCurrent,booth.preferenceEvidence,
-          pair,counted,matchingTcp && booth.hasTcpRevision());
-        for (auto const& [party,votes] : pending) {
+        for (auto const& [party,votes] : pools.pending) {
           int const source = preferenceModelParty(party,seat);
           projection.pending[source] += votes;
           pendingSources[category][party] = source;
         }
-        double const newVotes = std::max(0.0,n.totalFpVotesProjected()-n.totalFpVotesCurrent());
-        if (booth.receivesFpBatches()) {
-          for (auto const& [party,share] : booth.futureFpShares)
-            projection.future[preferenceModelParty(party,seat)] += share * newVotes;
-        }
-        else {
-          for (auto const& [party,votes] : n.fpVotesProjected) {
-            int const original = party == run.indPartyIndex ? seat.liveIndependentPartyIndex : party;
-            double existing = LivePartialCount::value(n.fpVotesCurrent,original);
-            projection.future[preferenceModelParty(party,seat)] += std::max(0.0,votes-existing);
-          }
-        }
+        for (auto const& [party,votes] : pools.future)
+          projection.future[preferenceModelParty(party,seat)] += votes;
       }
       auto local = pool->second.find(s);
       for (auto& [code,projection] : account.categories) {
@@ -1429,7 +1441,7 @@ void Election::preparePreferenceLearning(Results2::Election const& previousElect
   preferenceLearningDiagnostic = std::make_shared<nlohmann::json const>(std::move(diagnostic));
 }
 
-// Freeze the population behind each public flow row once per live snapshot.
+// Freeze the election-wide population behind each public flow row once per live snapshot.
 // The ballot establishes eligibility. Booths and declaration categories
 // contribute their projected source voters whether or not the requested
 // finalists are leading there. The same immutable account serves every draw.
@@ -1437,7 +1449,7 @@ void Election::prepareStatewidePreferences(Results2::Election const& previousEle
   Results2::Election const& currentElection, LiveInputRecovery::PairPreferenceHistory const& history) {
   namespace Report = LiveStatewidePreferences;
   if (sim.getSettings().reportMode != Simulation::Settings::ReportMode::LiveForecast ||
-      optionalPreferential || run.regionCode == "fed" || !run.preferenceModel ||
+      optionalPreferential || !run.preferenceModel ||
       !run.preferenceModel->isActive() || run.preferenceModel->isLiveTrial()) return;
   auto const& roles = run.preferenceModel->partyRoles();
   auto const rows = run.preferenceModel->liveReportFlows().value_or(Report::reportRows(roles,run.regionCode == "vic"));
@@ -1614,6 +1626,118 @@ std::map<PreferenceModel::Pair,LivePartialCount::TcpBasis> Election::statewidePr
     bases.emplace(pair,std::move(basis));
   }
   return bases;
+}
+
+// Construct one central scenario for each live ranked pairing. The district
+// simulation varies turnout, the primary mix and preference rates between
+// draws. For reporting we use the published mean district primaries and the
+// fitted central rates. Allocate each source party's future voters using
+// the very same booth contributions that form the simulation's category
+// totals. The resulting booth votes add up to this central scenario. A
+// median over draws conditional on the pair occurring can of course differ.
+std::map<int,nlohmann::json> Election::rankedBoothBenchmarks(size_t s, nlohmann::json& seatJson) const {
+  using namespace LivePreferenceLearning;
+  std::map<int,nlohmann::json> output;
+  if (!learnedPreferences || optionalPreferential) return output;
+  auto const& seat = seats[s];
+  auto const& means = sim.getLatestReport().seatPartyMeanFpShare;
+  int const district = project.seats().indexByName(seat.name);
+  if (district < 0 || size_t(district) >= means.size() || seat.finalResult) return output;
+
+  PreferenceModel::Shares meanFp;
+  for (auto const& [party,percent] : means[district])
+    meanFp[preferenceModelParty(party,seat)] += percent*.01;
+  for (auto const& [pair,account] : learnedPreferences->at(s)) {
+    if (std::none_of(account.categories.begin(),account.categories.end(),[](auto const& entry) {
+      return entry.second.adjustment.hasEvidence();
+    })) continue;
+    // The simulator allocates the unreported share of each party's district
+    // FP to the places where it expects that party's outstanding voters.
+    // At a nearly completed count a mean can imply fewer votes than have
+    // already been counted. Keep those ballots and rescale only the remainder.
+    PreferenceModel::Shares futureByParty;
+    for (auto const& [code,category] : account.categories)
+      for (auto const& [party,votes] : category.future) futureByParty[party] += votes;
+    double const totalFp = std::max(seat.node.totalFpVotesProjected(),LivePartialCount::total(account.reportedFp));
+    auto const future = BenchmarkFuture::prepare(meanFp,account.reportedFp,futureByParty,totalFp);
+    if (!future) continue;
+    auto const pairKey = std::to_string(pair[0])+"/"+std::to_string(pair[1]);
+    std::map<int,BoothBenchmark> rows;
+    double first = 0, total = 0;
+    for (int index : seat.booths) {
+      auto const& booth = readBooths().at(index);
+      auto const pools = rankedBoothPools(booth,seat,pair);
+      auto const code = preferenceCategory(booth);
+      auto const& adjustment = account.categories.at(code).adjustment;
+      auto& rates = seatJson["ranked_benchmark_rates"][std::string(preferenceCategoryName(code))][pairKey];
+      auto rateFor = [&](int source) {
+        if (source == pair[0]) return 1.;
+        if (source == pair[1]) return 0.;
+        double const prior = getAt(account.referenceRates,source,.5);
+        return transferRate(prior,prior,adjustment,0.);
+      };
+      auto recordRate = [&](int party) {
+        int const source = preferenceModelParty(party,seat);
+        double const rate = rateFor(source);
+        int const display = party == seat.liveIndependentPartyIndex ? run.indPartyIndex : party;
+        rates[std::to_string(display)] = rate;
+        if (display != party) rates[std::to_string(party)] = rate;
+        return rate;
+      };
+      auto& row = rows[index];
+      row.known.first = pools.countedFirst;
+      row.known.votes = pools.countedFirst+pools.countedSecond;
+      for (auto const& [party,votes] : pools.pending)
+        row.known.add(preferenceModelParty(party,seat),votes,pair,recordRate(party));
+      double venueFuture = 0;
+      for (auto const& [party,votes] : pools.future) {
+        int const source = preferenceModelParty(party,seat);
+        row.future.add(source,votes*getAt(future->byParty,source,0.),pair,recordRate(party));
+        venueFuture += votes;
+      }
+      // As in getLearnedTcpShare, a party present in the district draw but
+      // lacking its own booth pattern follows all outstanding voters.
+      for (auto const& [source,scale] : future->byTurnout)
+        row.future.add(source,venueFuture*scale,pair,rateFor(source));
+      first += row.known.first+row.future.first;
+      total += row.size();
+    }
+    if (total <= 0) continue;
+    // A correction can leave the district turnout account with a different
+    // number of usable TCP ballots to the sum we could identify by venue.
+    // The simulation can resolve it at district level. Without a location
+    // for the difference we cannot publish a reconciled booth benchmark.
+    auto const districtCount = getSeatVoteCountAccount(seat.name,LiveData::CountKind::Tcp);
+    if (districtCount && districtCount->projected->contains(pair[0]) && districtCount->projected->contains(pair[1])) {
+      double const fixedFirst = getAt(*districtCount->counted,pair[0],0.);
+      double const fixedSecond = getAt(*districtCount->counted,pair[1],0.);
+      double const districtSize = std::max(fixedFirst+fixedSecond,
+        districtCount->projected->at(pair[0])+districtCount->projected->at(pair[1]));
+      if (std::abs(fixedFirst-account.countedFirst) > .01 || std::abs(fixedSecond-account.countedSecond) > .01 ||
+          std::abs(total-districtSize) > .01) continue;
+    }
+    auto curve = pair == PreferenceModel::Pair{0,run.grnPartyIndex} ? sourceSeatTcp(district,run.grnPartyIndex) : nullptr;
+    for (auto const& [index,row] : rows) {
+      if (row.size() <= 0) continue;
+      double change = 0.;
+      if (curve) {
+        auto found = curve->boothPoints.find(index);
+        if (found != curve->boothPoints.end())
+          change = LiveSourceSeatTcp::Curve::interpolate(found->second,100*first/total)*total*.01;
+      }
+      auto fraction = row.geographicFraction(change);
+      auto& item = output[index][pairKey];
+      if (!fraction) continue; // Explicit null: no defensible allocation here.
+      double known = row.known.adjustedFirst(*fraction);
+      item = {{"votes",row.size()},{"first",known+row.future.adjustedFirst(*fraction)}};
+      if (row.known.votes > 0) {
+        item["known_votes"] = row.known.votes;
+        item["known_first"] = known;
+      }
+      if (*fraction != 0) item["geographic_fraction"] = *fraction;
+    }
+  }
+  return output;
 }
 
 std::optional<double> Election::getLearnedTcpShare(std::string const& seatName, PreferenceModel::Pair pair,
@@ -2265,6 +2389,12 @@ void Election::prepareDistrictPartyFlows(LivePartyConversion::History const& his
         preferenceFlowMap.at(run.grnPartyIndex)*.01, districtGreensStrength(seat, run.grnPartyIndex),
         districtGreensResidual(seat, history), history);
     prepareReturningIndependentFlows(seat, history, currentElection);
+    if (run.preferenceModel && run.preferenceModel->isActive()) {
+      int district = project.seats().indexByName(seat.name);
+      if (district >= 0)
+        for (auto [party,rate] : run.preferenceModel->districtClassicPriors(district))
+          seat.partyPreferenceFlows[party] = rate;
+    }
   }
 }
 
@@ -2885,6 +3015,12 @@ void Election::includeSeatBaselineResults(
     seat.liveIndependentPartyIndex = bestIndependentId;
     // Candidate-specific historical transfers use the same identity as FP.
     seat.namedIndependentMatches = bestIndependentId == InvalidPartyIndex || hasMatchedIndependent;
+    // A returning candidate can become the leading independent although the
+    // opening forecast only had a generic emerging slot (or named someone
+    // else). In that case their own previous booth results are a starting
+    // share; the generic slot supplies no expected swing for this person.
+    seat.liveIndependentUsesOwnHistory = returningIndependentBallotIds->contains(bestIndependentId)
+      && (!hasMatchedIndependent || seat.independentPoolingBaselineShare <= 0.);
     // The live ballot can replace the named forecast candidate even when
     // their party is unchanged. Check the feed's candidate roster before
     // applying historical flows for an individual. Pre-count inputs with
@@ -2923,6 +3059,7 @@ void Election::includeSeatBaselineResults(
     }
 
     for (auto const& [partyId, swing] : seat.node.fpSharesBaseline) {
+      if (partyId == run.indPartyIndex && seat.liveIndependentUsesOwnHistory) continue;
       if (seat.node.totalVotesPrevious() > 0) {
         double thisVotesPrevious = 0.0;
         if (partyId == run.indPartyIndex && seat.independentPartyIndex != InvalidPartyIndex) {
@@ -3007,6 +3144,17 @@ void Election::extrapolateBaselineSwings() {
           booth.node.fpSharesBaseline[partyId] = share;
         }
       }
+      if (seat.liveIndependentUsesOwnHistory) {
+        // Unreported booths start from this person's historical share. Learn
+        // the local movement against that same share wherever it was measured.
+        // At a new booth the counted votes still stand, but a generic IND
+        // placeholder cannot tell us how this person's vote has changed.
+        auto const prior = LiveIndependentMapping::previousFpPercent(booth.node.fpVotesPrevious,
+          booth.node.totalVotesPrevious(),seat.liveIndependentPartyIndex,IndependentPartyIdOffset,
+          *returningIndependentBallotIds);
+        booth.node.fpSharesBaseline.erase(run.indPartyIndex);
+        if (prior) booth.node.fpSharesBaseline[run.indPartyIndex] = transformVoteShare(*prior);
+      }
       if (seat.node.tppSwingBaseline) {
         booth.node.tppSwingBaseline = seat.node.tppSwingBaseline.value();
       }
@@ -3070,6 +3218,9 @@ void Election::calculateDeviationsFromBaseline() {
           booth.node.tppDeviation = booth.node.tppSwing.value() - seat.node.tppSwingBaseline.value();
         }
       }
+      if (LiveCategoryReversion::group(booth.boothType,booth.voteType) == LiveCategoryReversion::Group::ElectionDay &&
+          !booth.receivesFpBatches())
+        booth.node.ordinaryTpp = {booth.node.tppDeviation,booth.node.tppConfidence};
     }
   }
 }
@@ -3082,6 +3233,16 @@ void Election::measureFpBoothTypeBiases() {
     std::map<int, std::map<Results2::Booth::Type, double>> fpBiasWeightedSums;
     std::map<int, std::map<Results2::Booth::Type, double>> fpWeightSums;
     std::map<int, std::map<Results2::Booth::Type, double>> fpSourceCount;
+    // Register eligible services even when no district has reported both
+    // kinds of vote. They start at the prior with zero comparable ballots.
+    for (auto const& booth : readBooths()) {
+      if (booth.voteType != Results2::VoteType::Ordinary || booth.boothType != Results2::Booth::Type::Ppvc) continue;
+      for (int party : {0,1,natPartyIndex}) {
+        if (party < 0) continue;
+        fpBiasWeightedSums[party][booth.boothType] = 0.;
+        fpWeightSums[party][booth.boothType] = 0.;
+      }
+    }
     for (auto& seat : seats) {
       std::map<int, std::map<Results2::Booth::Type, double>> seatFpDeviationWeightedSums;
       std::map<int, std::map<Results2::Booth::Type, double>> seatFpWeightSums;
@@ -3089,7 +3250,8 @@ void Election::measureFpBoothTypeBiases() {
         for (int boothIndex : seat.booths) {
           auto const& booth = readBooths().at(boothIndex);
           // Handle "other" booths (postals/absent/etc.) separately and ignore "invalid" booths (we don't know what they are)
-          if (booth.boothType == Results2::Booth::Type::Other || booth.boothType == Results2::Booth::Type::Invalid) {
+          if (booth.voteType != Results2::VoteType::Ordinary ||
+            booth.boothType == Results2::Booth::Type::Other || booth.boothType == Results2::Booth::Type::Invalid) {
             continue;
           }
           if (!booth.node.totalFpVotesCurrent() || !booth.node.fpDeviations.contains(partyId)) {
@@ -3138,10 +3300,9 @@ void Election::measureFpBoothTypeBiases() {
       for (auto const& [boothType, bias] : biasWeightedSums) {
         double votes = fpWeightSums[partyId].at(boothType);
         double overallFpBias = votes ? bias / votes : 0.0;
-        // placeholder formula, works for PPVCs/postals/absents but not smaller categories (but they don't usually have a significant impact)
-        double obsProportion = std::pow(votes, 0.9) / (20000.0 + std::pow(votes, 0.9));
-        double baseline = 0.0;
-        boothTypeFpBiases[partyId][boothType] = overallFpBias * obsProportion + baseline * (1.0 - obsProportion);
+        double const prior = categoryReversionEvidence.prior(LiveCategoryReversion::group(boothType,Results2::VoteType::Ordinary))
+          * LiveCategoryReversion::majorDirection(partyId,natPartyIndex);
+        boothTypeFpBiases[partyId][boothType] = LiveCategoryReversion::estimate(prior,overallFpBias,votes);
         double stdDev = 7.0 * std::exp(-std::pow(votes + 1000.0, 0.25) * 0.06);
         boothTypeFpBiasStdDev[partyId][boothType] = stdDev;
         boothTypeFpBiasesRaw[partyId][boothType] = overallFpBias;
@@ -3155,13 +3316,27 @@ void Election::measureFpBoothTypeBiases() {
     std::map<int, std::map<Results2::VoteType, double>> fpBiasWeightedSums;
     std::map<int, std::map<Results2::VoteType, double>> fpWeightSums;
     std::map<int, std::map<Results2::VoteType, double>> fpSourceCount;
+    // Register eligible services even when no district has reported both
+    // kinds of vote. They start at the prior with zero comparable ballots.
+    for (auto const& booth : readBooths()) {
+      if (LiveCategoryReversion::group(booth.boothType,booth.voteType) == LiveCategoryReversion::Group::Other ||
+          booth.voteType == Results2::VoteType::Ordinary) continue;
+      for (int party : {0,1,natPartyIndex}) {
+        if (party < 0) continue;
+        fpBiasWeightedSums[party][booth.voteType] = 0.;
+        fpWeightSums[party][booth.voteType] = 0.;
+      }
+    }
     for (auto& seat : seats) {
       std::map<int, std::map<Results2::VoteType, double>> seatFpDeviationWeightedSums;
       std::map<int, std::map<Results2::VoteType, double>> seatFpWeightSums;
       for (auto const& [partyId, _] : seat.node.fpVotesCurrent) {
         for (int boothIndex : seat.booths) {
           auto const& booth = readBooths().at(boothIndex);
-          // make sure that this booth type "exists" (for output/consistency purposes)
+          // An Ordinary-labelled PPVC is an early centre, so it cannot
+          // supply the election-day comparison for a declaration service.
+          if (booth.voteType == Results2::VoteType::Ordinary && booth.boothType != Results2::Booth::Type::Normal) continue;
+          // Register the service even before it has reported votes.
           if (booth.voteType != Results2::VoteType::Ordinary) {
             fpBiasWeightedSums[partyId][booth.voteType] += 0.0;
             fpWeightSums[partyId][booth.voteType] += 0.0;
@@ -3212,10 +3387,9 @@ void Election::measureFpBoothTypeBiases() {
       for (auto const& [voteType, bias] : biasWeightedSums) {
         double votes = fpWeightSums[partyId].at(voteType);
         double overallFpBias = votes ? bias / votes : 0.0;
-        // placeholder formula, works for PPVCs/postals/absents but not smaller categories (but they don't usually have a significant impact)
-        double obsProportion = std::pow(votes, 0.9) / (20000.0 + std::pow(votes, 0.9));
-        double baseline = 0.0;
-        voteTypeFpBiases[partyId][voteType] = overallFpBias * obsProportion + baseline * (1.0 - obsProportion);
+        double const prior = categoryReversionEvidence.prior(LiveCategoryReversion::group(Results2::Booth::Type::Other,voteType))
+          * LiveCategoryReversion::majorDirection(partyId,natPartyIndex);
+        voteTypeFpBiases[partyId][voteType] = LiveCategoryReversion::estimate(prior,overallFpBias,votes);
         double stdDev = 7.0 * std::exp(-std::pow(votes + 1000.0, 0.25) * 0.06);
         voteTypeFpBiasStdDev[partyId][voteType] = stdDev;
         voteTypeFpBiasesRaw[partyId][voteType] = overallFpBias;
@@ -3228,6 +3402,30 @@ void Election::measureFpBoothTypeBiases() {
   PA_LOG_VAR(boothTypeFpBiasStdDev);
   PA_LOG_VAR(voteTypeFpBiases);
   PA_LOG_VAR(voteTypeFpBiasStdDev);
+}
+
+// How much of the ordinary results is the forecast carrying into voters who
+// have yet to report? Use the same election, region and district shrinkage
+// as an unreported ordinary booth. In this comparison only ordinary returns
+// supply evidence. Postal or PPVC returns can update their own contrast below.
+void Election::measureOutstandingOrdinarySwing() {
+  double const shared = node.ordinaryTpp.localContribution(0.,VoteObsWeightStrength*2.5);
+  for (auto const& region : largeRegions) {
+    double const regional = shared + region.node.ordinaryTpp.localContribution(shared,VoteObsWeightStrength);
+    for (int s : region.seats) {
+      auto const& seat = seats[s];
+      double const carried = regional + seat.node.ordinaryTpp.localContribution(regional,VoteObsWeightStrength);
+      for (int index : seat.booths) {
+        auto const& booth = readBooths()[index];
+        if (LiveCategoryReversion::group(booth.boothType,booth.voteType) != LiveCategoryReversion::Group::ElectionDay ||
+            booth.receivesFpBatches()) continue;
+        double const turnoutVotes = turnoutFpTarget(index);
+        if (turnoutVotes <= 0.) continue;
+        double const received = std::max(booth.node.totalFpVotesCurrent(),booth.node.totalTcpVotesCurrent());
+        categoryReversionEvidence.addOrdinaryProjection(turnoutVotes,received,openingBoothTpp(booth),carried);
+      }
+    }
+  }
 }
 
 void Election::measureTppBoothTypeBiases() {
@@ -3256,28 +3454,42 @@ void Election::measureTppBoothTypeBiases() {
   };
   std::vector<double> weights;
   weights.reserve(readBooths().size());
-  for (auto const& booth : readBooths()) weights.push_back(evidenceWeight(booth));
-
+  auto& categoryCounts = categoryReversionEvidence;
+  categoryCounts = {};
+  measureOutstandingOrdinarySwing();
+  for (auto const& booth : readBooths()) {
+    auto const& n = booth.node;
+    double const weight = evidenceWeight(booth);
+    weights.push_back(weight);
+    if (weight <= 0 || !n.tppShare || !n.tppDeviation) continue;
+    double const expected = detransformVoteShare(*n.tppShare - *n.tppDeviation);
+    double const differencePp = detransformVoteShare(*n.tppShare) - expected;
+    categoryCounts.add(LiveCategoryReversion::group(booth.boothType,booth.voteType),weight,differencePp);
+  }
   { // biases for polling places (including PPVC)
     std::map<Results2::Booth::Type, double> tppBiasWeightedSums;
     std::map<Results2::Booth::Type, double> tppWeightSums;
     std::map<Results2::Booth::Type, double> tppSourceCount;
+    // Register eligible services even when no district has reported both
+    // kinds of vote. They start at the prior with zero comparable ballots.
+    for (auto const& booth : readBooths()) {
+      if (booth.voteType != Results2::VoteType::Ordinary || booth.boothType != Results2::Booth::Type::Ppvc) continue;
+      tppBiasWeightedSums[booth.boothType] = tppWeightSums[booth.boothType] = 0.;
+    }
     for (auto& seat : seats) {
       std::map<Results2::Booth::Type, double> seatTppDeviationWeightedSums;
       std::map<Results2::Booth::Type, double> seatTppWeightSums;
       for (int boothIndex : seat.booths) {
         auto const& booth = readBooths().at(boothIndex);
         // Handle "other" booths (postals/absent/etc.) separately and ignore "invalid" booths (we don't know what they are)
-        if (booth.boothType == Results2::Booth::Type::Other || booth.boothType == Results2::Booth::Type::Invalid) {
+        if (booth.voteType != Results2::VoteType::Ordinary ||
+            booth.boothType == Results2::Booth::Type::Other || booth.boothType == Results2::Booth::Type::Invalid) {
           continue;
         }
         double const weight = weights.at(boothIndex);
         if (weight <= 0) {
-          // This makes these vote types exist in the sums
-          // so that the baseline bias is still included
-          // If we don't, there's a sudden snap back when the first booth of that type reports
-          // because even though the booth itself has a tiny influence, the baseline
-          // is significantly non-zero (since it leans away from the observed swing)
+          // An unreported category still has a projection and uncertainty,
+          // although it supplies no measured contrast with election-day booths.
           seatTppDeviationWeightedSums[booth.boothType] += 0.0;
           seatTppWeightSums[booth.boothType] += 0.0;
           continue;
@@ -3315,14 +3527,8 @@ void Election::measureTppBoothTypeBiases() {
     for (auto const& [boothType, bias] : tppBiasWeightedSums) {
       double votes = tppWeightSums.at(boothType);
       double overallTppBias = votes ? tppBiasWeightedSums.at(boothType) / votes : 0.0;
-      // placeholder formula, works for PPVCs/postals/absents but not smaller categories (but they don't usually have a significant impact)
-      double obsProportion = std::pow(votes, 0.9) / (20000.0 + std::pow(votes, 0.9));
-      double baseline = 0.0;
-      // pre-polls tend to move the tpp back towards the baseline
-      if (boothType == Results2::Booth::Type::Ppvc) {
-        baseline = -0.6 * node.specificTppDeviation.value_or(0.0);
-      }
-      boothTypeTppBiases[boothType] = overallTppBias * obsProportion + baseline * (1.0 - obsProportion);
+      double const prior = categoryCounts.prior(LiveCategoryReversion::group(boothType,Results2::VoteType::Ordinary));
+      boothTypeTppBiases[boothType] = LiveCategoryReversion::estimate(prior,overallTppBias,votes);
       double stdDev = 7.0 * std::exp(-std::pow(votes + 1000.0, 0.25) * 0.06);
       boothTypeTppBiasStdDev[boothType] = stdDev;
       boothTypeTppBiasesRaw[boothType] = overallTppBias;
@@ -3335,12 +3541,22 @@ void Election::measureTppBoothTypeBiases() {
     std::map<Results2::VoteType, double> tppBiasWeightedSums;
     std::map<Results2::VoteType, double> tppWeightSums;
     std::map<Results2::VoteType, double> tppSourceCount;
+    // Register eligible services even when no district has reported both
+    // kinds of vote. They start at the prior with zero comparable ballots.
+    for (auto const& booth : readBooths()) {
+      if (LiveCategoryReversion::group(booth.boothType,booth.voteType) == LiveCategoryReversion::Group::Other ||
+          booth.voteType == Results2::VoteType::Ordinary) continue;
+      tppBiasWeightedSums[booth.voteType] = tppWeightSums[booth.voteType] = 0.;
+    }
     for (auto& seat : seats) {
       std::map<Results2::VoteType, double> seatTppDeviationWeightedSums;
       std::map<Results2::VoteType, double> seatTppWeightSums;
       for (int boothIndex : seat.booths) {
         auto const& booth = readBooths().at(boothIndex);
-        // make sure that this booth type "exists" (for output/consistency purposes)
+        // An Ordinary-labelled PPVC is an early centre, so it cannot
+        // supply the election-day comparison for a declaration service.
+        if (booth.voteType == Results2::VoteType::Ordinary && booth.boothType != Results2::Booth::Type::Normal) continue;
+        // Register the service even before it has reported votes.
         if (booth.voteType != Results2::VoteType::Ordinary) {
           tppBiasWeightedSums[booth.voteType] += 0.0;
           tppWeightSums[booth.voteType] += 0.0;
@@ -3351,7 +3567,7 @@ void Election::measureTppBoothTypeBiases() {
         }
         double const weight = weights.at(boothIndex);
         if (weight <= 0) {
-          // As with booth types, make sure that these vote types exist in the sums, even if just zero
+          // Keep the category available for its uncertainty calculation.
           seatTppDeviationWeightedSums[booth.voteType] += 0.0;
           seatTppWeightSums[booth.voteType] += 0.0;
           continue;
@@ -3384,11 +3600,8 @@ void Election::measureTppBoothTypeBiases() {
     for (auto const& [voteType, bias] : tppBiasWeightedSums) {
       double votes = tppWeightSums.at(voteType);
       double overallTppBias = votes ? tppBiasWeightedSums.at(voteType) / votes : 0.0;
-      // placeholder formula, works for PPVCs/postals/absents but not smaller categories (but they don't usually have a significant impact)
-      double obsProportion = std::pow(votes, 0.9) / (20000.0 + std::pow(votes, 0.9));
-      // Declaration votes tend to move the tpp back toward the baseline
-      double baseline = -0.6 * node.specificTppDeviation.value_or(0.0);
-      voteTypeTppBiases[voteType] = overallTppBias * obsProportion + baseline * (1.0 - obsProportion);
+      double const prior = categoryCounts.prior(LiveCategoryReversion::group(Results2::Booth::Type::Other,voteType));
+      voteTypeTppBiases[voteType] = LiveCategoryReversion::estimate(prior,overallTppBias,votes);
       double stdDev = 7.0 * std::exp(-std::pow(votes + 1000.0, 0.25) * 0.06);
       voteTypeTppBiasStdDev[voteType] = stdDev;
       voteTypeTppBiasesRaw[voteType] = overallTppBias;
@@ -3542,34 +3755,21 @@ Node Election::aggregateFromChildren(
   // for WA election
 
   // Aggregate tpp swing
-  double tppDeviationWeightedSum = 0.0;
-  double tppWeightSum = 0.0;
-  double tppConfidenceSum = 0.0;
-  double tppConfidenceWeightSum = 0.0;
+  LiveCategoryReversion::SwingPool allTpp, ordinaryTpp;
   double tppCompletionSum = 0.0;
   double tppCompletionWeightSum = 0.0; // all expected votes
   for (auto const& thisNode : nodesToAggregate) {
     double const expectedVotes = expectedVotesForAggregation(*thisNode);
-    double const evidenceWeight = expectedVotes * thisNode->relevanceModifier;
-    double const weight = evidenceWeight * thisNode->tppConfidence;
-    if (thisNode->tppDeviation) {
-      tppDeviationWeightedSum += thisNode->tppDeviation.value() * weight;
-      tppWeightSum += weight;
-      // Only count confidence when the deviation actually contributes to the calculations
-      tppConfidenceSum += thisNode->tppConfidence * evidenceWeight;
-    }
-    tppConfidenceWeightSum += expectedVotes;
+    allTpp.add(expectedVotes,thisNode->relevanceModifier,{thisNode->tppDeviation,thisNode->tppConfidence});
+    ordinaryTpp.add(expectedVotes,thisNode->relevanceModifier,thisNode->ordinaryTpp);
     // Always count completion
     tppCompletionSum += thisNode->tppCompletion * expectedVotes;
     tppCompletionWeightSum += expectedVotes;
   }
-  if (tppWeightSum > 0) {
-    aggregatedNode.tppDeviation = tppDeviationWeightedSum / tppWeightSum;
-  }
-  if (tppConfidenceWeightSum > 0) {
-    // will eventually have a more sophisticated nonlinear confidence calculation
-    aggregatedNode.tppConfidence = tppConfidenceSum / tppConfidenceWeightSum;
-  }
+  auto const combined = allTpp.result();
+  aggregatedNode.tppDeviation = combined.deviation;
+  aggregatedNode.tppConfidence = combined.confidence;
+  aggregatedNode.ordinaryTpp = ordinaryTpp.result();
   if (tppCompletionWeightSum > 0) {
     aggregatedNode.tppCompletion = tppCompletionSum / tppCompletionWeightSum;
   }
@@ -3624,8 +3824,8 @@ void Election::determineElectionSpecificDeviations() {
   for (auto const& [partyId, deviation] : node.fpDeviations) {
     node.specificFpDeviations[partyId] = deviation * fpPoolingObservationWeight(node,partyId,VoteObsWeightStrength*2.5);
   }
-  double tppObsWeight = obsWeight(node.tppConfidence, VoteObsWeightStrength * 2.5);
-  node.specificTppDeviation = node.tppDeviation.value_or(0.0) * tppObsWeight;
+  node.specificTppDeviation = LiveCategoryReversion::Swing{node.tppDeviation,node.tppConfidence}
+    .localContribution(0.,VoteObsWeightStrength*2.5);
 }
 
 void Election::determineLargeRegionSpecificDeviations() {
@@ -3636,10 +3836,9 @@ void Election::determineLargeRegionSpecificDeviations() {
       largeRegion.node.specificFpDeviations[partyId] = excludingParents
         * fpPoolingObservationWeight(largeRegion.node,partyId,VoteObsWeightStrength);
     }
-    double tppObsWeight = obsWeight(largeRegion.node.tppConfidence);
     double parentTppDeviation = node.specificTppDeviation.value_or(0.0);
-    double excludingParents = largeRegion.node.tppDeviation ? largeRegion.node.tppDeviation.value() - parentTppDeviation : 0.0;
-    largeRegion.node.specificTppDeviation = excludingParents * tppObsWeight;
+    largeRegion.node.specificTppDeviation = LiveCategoryReversion::Swing{largeRegion.node.tppDeviation,largeRegion.node.tppConfidence}
+      .localContribution(parentTppDeviation,VoteObsWeightStrength);
   }
 }
 
@@ -3656,11 +3855,10 @@ void Election::determineSeatSpecificDeviations() {
           ? fpPoolingObservationWeight(seat.node,partyId,VoteObsWeightStrength) : fpObsWeight;
         seat.node.specificFpDeviations[partyId] = excludingParents * weight;
       }
-      double tppObsWeight = obsWeight(seat.node.tppConfidence);
       double parentsTppDeviation = largeRegion.node.specificTppDeviation.value_or(0.0);
       parentsTppDeviation += node.specificTppDeviation.value_or(0.0);
-      double excludingParents = seat.node.tppDeviation ? seat.node.tppDeviation.value() - parentsTppDeviation : 0.0;
-      seat.node.specificTppDeviation = excludingParents * tppObsWeight;
+      seat.node.specificTppDeviation = LiveCategoryReversion::Swing{seat.node.tppDeviation,seat.node.tppConfidence}
+        .localContribution(parentsTppDeviation,VoteObsWeightStrength);
     }
   }
 }
@@ -3979,16 +4177,16 @@ Election::OrdinaryFpHierarchy Election::collectOrdinaryFpEvidence() const {
     for (int index : seat.booths) {
       auto const& booth = readBooths().at(index);
       auto const& n = booth.node;
-      // Keep all expected category sizes in the confidence denominator. Only
-      // booth-style FP accounts train this background. WA mixed early places
-      // also have an Ordinary feed label, but receive incremental FP: admitting
-      // them here would let their batch move its own background before that
-      // same batch is explicitly blended in. Use this rule for both movement
-      // and missing-history candidate counts, including in other jurisdictions.
+      // All locations contribute to the possible turnout. Only election-day
+      // returns teach the common swing. A standalone PPVC supplies the early
+      // contrast against that reference, and a partial service also updates
+      // its own remaining voters when the forecast composes that category.
       auto evidence = primaryEvidence(n);
       if (boothGeography && boothGeography->units.at(index) && !boothGeography->units[index]->ordinary)
         evidence.poolingVotes[boothGeography->party] = 0;
-      sources.add(std::move(evidence),n.fpVotesCurrent,booth.receivesFpBatches());
+      bool const ordinary = LiveCategoryReversion::group(booth.boothType,booth.voteType)
+        == LiveCategoryReversion::Group::ElectionDay && !booth.receivesFpBatches();
+      sources.add(std::move(evidence),n.fpVotesCurrent,!ordinary);
     }
     auto evidence = LiveNewVotes::aggregate(sources.movementSources,expectedVotesForAggregation(seat.node));
     prepareIndependentPooling(evidence,seat);
@@ -4027,7 +4225,8 @@ void Election::prepareNewVoteContexts() {
   auto hierarchy = collectOrdinaryFpEvidence();
   aggregateOrdinaryFpEvidence(hierarchy);
   conditionOrdinaryFpEvidence(hierarchy);
-  auto contexts = declarationFpContexts(hierarchy);
+  ordinaryFpHierarchy = std::make_shared<OrdinaryFpHierarchy const>(std::move(hierarchy));
+  auto contexts = declarationFpContexts(*ordinaryFpHierarchy);
   shareVecCentreReturns(contexts);
   newVoteContexts = std::make_shared<std::vector<LiveNewVotes::Shares> const>(std::move(contexts));
 }
@@ -4073,12 +4272,18 @@ void Election::projectDeclarationFp(int boothIndex) {
 }
 
 LiveNewVotes::Shares Election::composeDeclarationFp(int boothIndex) const {
+  return composeDeclarationFp(boothIndex,newVoteContexts->at(boothIndex));
+}
+
+// Both the booth account and the district fit can supply the background for
+// the still-uncounted voters. Apply the same service's counted mix, postal
+// allowance and early-batch caution to whichever background is being updated.
+LiveNewVotes::Shares Election::composeDeclarationFp(int boothIndex, LiveNewVotes::Shares const& context) const {
   auto const& booth = readBooths().at(boothIndex);
   auto const& seat = seats.at(booth.parentSeatId);
   auto category = LiveNewVotes::compositionCategory(booth.incrementalFp,
     LiveData::aggregatedEarly(booth.voteType));
   double target = turnoutFpTarget(boothIndex);
-  auto const& context = newVoteContexts->at(boothIndex);
   LiveNewVotes::Shares shifts,variation;
   double const fpVariation = createRandomVariation ? LiveNewVotes::declarationFpLogOddsSd(booth.node.totalVotesPrevious()) : 0;
   for (auto const& [candidate,share] : context) {
@@ -4108,20 +4313,23 @@ void Election::updateDeclarationFpProgress(int boothIndex) {
 }
 
 std::map<int,double> Election::projectUnreportedFp(bool allowCurrentData, int boothIndex, double currentVoteTarget,
-  OrdinaryFpHierarchy const* hierarchy) const {
+  OrdinaryFpHierarchy const* hierarchy, Booth const* categorySource) const {
   // Historical composition, pooled category biases and ordinary movement form
   // the usual starting estimate. Existing new-candidate and missing-history
   // fallbacks still apply where that historical comparison is unavailable.
   auto const& booth = readBooths().at(boothIndex);
   auto const& seat = seats.at(booth.parentSeatId);
   int projectSeatIndex = project.seats().indexByName(seat.name);
+  if (allowCurrentData && !hierarchy && booth.boothType != Results2::Booth::Type::Normal)
+    hierarchy = ordinaryFpHierarchy.get();
   if (booth.evcDistrictAccount >= 0) {
-    auto district = projectUnreportedFp(allowCurrentData,booth.evcDistrictAccount,currentVoteTarget,hierarchy);
+    // The parent supplies the opening geography. The named centre supplies
+    // the current category contrast, which may differ from the residual EVC count.
+    auto district = projectUnreportedFp(allowCurrentData,booth.evcDistrictAccount,currentVoteTarget,hierarchy,&booth);
     return LiveVecCentreGeography::allocate(std::move(district),booth.evcPrimaryFactors,natPartyIndex,run.grnPartyIndex,
       boothGeography ? boothGeography->party : -1,booth.evcOneNationContrast);
   }
-  const double votesGuess = booth.boothType == Results2::Booth::Type::Hospital ? HospitalBoothVotesGuess : PreviousTotalVotesGuess;
-  double previousTotalVotes = booth.node.totalVotesPrevious() ? booth.node.totalVotesPrevious() : votesGuess;
+  int const previousFormal = booth.node.totalVotesPrevious();
   // Preparation also calls this with a fixed size before turnout is updated,
   // to obtain the existing relative composition of the other candidates.
   auto const* geographic = boothGeography && boothGeography->units.at(boothIndex)
@@ -4178,14 +4386,8 @@ std::map<int,double> Election::projectUnreportedFp(bool allowCurrentData, int bo
       double stdDev = 6.0 + 10.0 * std::exp(-static_cast<double>(booth.node.totalVotesPrevious()) * 0.0001);
       randomFactor = variabilityNormal(0.0, stdDev, boothIndex, effectivePartyId, uint32_t(VariabilityTag::BoothProjectionFp));
     }
-    // Apply biases for this booth classification.
-    if (allowCurrentData && boothTypeFpBiases.contains(effectivePartyId) && boothTypeFpBiases.at(effectivePartyId).contains(booth.boothType)) {
-      deviation += boothTypeFpBiases.at(effectivePartyId).at(booth.boothType);
-    }
-    // Apply biases for declaration/ordinary vote type.
-    if (allowCurrentData && voteTypeFpBiases.contains(effectivePartyId) && voteTypeFpBiases.at(effectivePartyId).contains(booth.voteType)) {
-      deviation += voteTypeFpBiases.at(effectivePartyId).at(booth.voteType);
-    }
+    double const categoryShift = allowCurrentData ? fpCategoryDeviation(categorySource ? *categorySource : booth,effectivePartyId) : 0.;
+    deviation += categoryShift;
     if (useGeography) {
       // Pooled deviations are measured against these same booth expectations.
       // Only the future pool is projected here. A newly opened booth can
@@ -4205,10 +4407,10 @@ std::map<int,double> Election::projectUnreportedFp(bool allowCurrentData, int bo
     }
     // Read the old count with the ballot identity. The projection identity
     // instead selects the seat's expected swing and labels the output.
-    auto previousVotes = LiveIndependentMapping::previousFpVotes(booth.node.fpVotesPrevious,
-      partyId, IndependentPartyIdOffset, *returningIndependentBallotIds);
-    if (previousVotes && booth.node.totalVotesPrevious()) {
-      double prevShare = transformVoteShare(std::clamp(double(*previousVotes) / previousTotalVotes * 100.0, 0.5, 99.5));
+    auto previousPercent = LiveIndependentMapping::previousFpPercent(booth.node.fpVotesPrevious,
+      previousFormal,partyId,IndependentPartyIdOffset,*returningIndependentBallotIds);
+    if (previousPercent) {
+      double prevShare = transformVoteShare(*previousPercent);
       // If the live IND slot changes hands, the incoming candidate may
       // have their own booth history, but the outgoing candidate's
       // expected district swing does not belong to them.
@@ -4244,7 +4446,9 @@ std::map<int,double> Election::projectUnreportedFp(bool allowCurrentData, int bo
       double currentPartyVotes = double(currentSeatFp.at(partyId));
       double seatShare = transformVoteShare(std::clamp(currentPartyVotes / currentSeatTotal * 100.0, 0.1, 99.9));
       double newShare = seatShare * weight + baselineShare * (1.0 - weight);
-      double newVotes = detransformVoteShare(newShare + randomFactor) * currentVoteTarget * 0.01;
+      // The current district mix substitutes for the missing booth swing.
+      // Its ordinary voters still need the contrast for this particular category.
+      double newVotes = detransformVoteShare(newShare + categoryShift + randomFactor) * currentVoteTarget * 0.01;
       tempFpVotesProjected[effectivePartyId] = newVotes;
     } else {
       // No previous data and no current data, but we have a baseline
@@ -4790,6 +4994,18 @@ double Election::projectUnmatchedBoothTpp(int boothIndex, double futureShare,
     turnoutFpTarget(boothIndex),futureShare);
 }
 
+// Opening Labor TPP on the working log-odds scale. Use a matching historical
+// TCP and the district's forecast swing wherever possible. Otherwise use the
+// district opening estimate, or the centre-specific estimate for a named EVC.
+double Election::openingBoothTpp(Booth const& booth) const {
+  if (booth.evcDistrictAccount >= 0) return 25*LivePartialCount::logOdds(booth.evcOpeningTpp);
+  double const previous = booth.node.totalTcpVotesPrevious();
+  if (previous > 0. && isTppSet(booth.node.tcpVotesPrevious,natPartyIndex))
+    return transformVoteShare(double(booth.node.tcpVotesPrevious.at(0))/previous*100.)
+      + booth.node.tppSwingBaseline.value_or(0.);
+  return seats[booth.parentSeatId].node.tppShareBaseline.value_or(0.);
+}
+
 void Election::recomposeBoothTppVotes(bool allowCurrentData, int boothIndex) {
   auto& booth = preparationBooths().at(boothIndex);
   if (turnoutFpTarget(boothIndex) == 0) {
@@ -4813,26 +5029,6 @@ void Election::recomposeBoothTppVotes(bool allowCurrentData, int boothIndex) {
   // and the actual TCP will come from fp-based estimates in the simulation.
   double const currentVoteTarget = turnoutFpTarget(boothIndex);
   std::map<int, double> tempTppVotesProjected;
-  std::optional<double> prevAlpShare;
-  double const previousTcpTotal = double(booth.node.totalTcpVotesPrevious());
-  if (previousTcpTotal > 0.0
-    && isTppSet(booth.node.tcpVotesPrevious, natPartyIndex)) {
-    // TPP is a share of the TCP count. The mapped FP total may differ when
-    // multiple historical candidates collapse to one internal party, so using
-    // it here would make recomposition inconsistent with calculateTppSwing().
-    prevAlpShare = transformVoteShare(
-      double(booth.node.tcpVotesPrevious.at(0)) / previousTcpTotal * 100.0);
-  }
-  std::optional<double> seatBaselineAlpShare;
-  if (seats[booth.parentSeatId].node.tppShareBaseline.has_value()) {
-    seatBaselineAlpShare = seats[booth.parentSeatId].node.tppShareBaseline.value();
-  }
-  std::optional<double> baselineAlpShare =
-    (prevAlpShare.has_value()
-      ? prevAlpShare.value() + booth.node.tppSwingBaseline.value_or(0.0)
-      : seatBaselineAlpShare.value_or(0.0) // this already has the baseline swing factored in
-    );
-  if (booth.evcDistrictAccount >= 0) baselineAlpShare = 25*LivePartialCount::logOdds(booth.evcOpeningTpp);
   double deviation = 0.0;
   if (allowCurrentData) {
     if (dataExists) {
@@ -4853,13 +5049,6 @@ void Election::recomposeBoothTppVotes(bool allowCurrentData, int boothIndex) {
       }
     }
   }
-  double existingAlpShare = baselineAlpShare.value_or(
-    previousTcpTotal > 0.0
-      && isTppSet(booth.node.tcpVotesPrevious, natPartyIndex)
-      ? transformVoteShare(
-        double(booth.node.tcpVotesPrevious.at(0)) / previousTcpTotal * 100.0)
-      : 0.0
-    );
   double variation = 0.0;
   if (createRandomVariation) {
     // Allow greater composition uncertainty for smaller unfinished booths;
@@ -4869,13 +5058,13 @@ void Election::recomposeBoothTppVotes(bool allowCurrentData, int boothIndex) {
     deviation += variation;
   }
   // Apply biases for this booth type and vote type
-  if (allowCurrentData && boothTypeTppBiases.contains(booth.boothType)) {
+  if (allowCurrentData && booth.voteType == Results2::VoteType::Ordinary && boothTypeTppBiases.contains(booth.boothType)) {
     deviation += boothTypeTppBiases.at(booth.boothType);
   }
   if (allowCurrentData && voteTypeTppBiases.contains(booth.voteType)) {
     deviation += voteTypeTppBiases.at(booth.voteType);
   }
-  double newAlpShare = existingAlpShare + deviation;
+  double newAlpShare = openingBoothTpp(booth) + deviation;
   // The turnout account varies continuously; reaching an arbitrary completion
   // percentage must not discard its remaining-vote allowance.
   double totalEstimate = currentVoteTarget;

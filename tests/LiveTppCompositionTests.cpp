@@ -36,6 +36,18 @@ void testCountScaleAccounting() {
     }
     auto mixed = centre({80,20}, {100,900}, 26);
     checkClose(mixed.shares[0],80); checkClose(mixed.shares[1],20);
+    // The direct TPP model starts early and postal below the ordinary swing.
+    // In a district with 30% early and 20% postal voting this puts the whole
+    // seat half a transformed point lower. The implied ordinary movement is
+    // still zero. The same cancellation must work with different booth leans.
+    for (auto const& composition : {centre({50,50,50},{50,30,20},50),
+                                    centre({70,40,15},{50,30,20},50)}) {
+        Vector const contrasts{0.,-1.,-1.};
+        double const shift = districtCategoryShift(composition,contrasts);
+        for (size_t c=0; c<contrasts.size(); ++c)
+            checkClose(composition.seatLoading*shift+contrasts[c]-dot(composition.contrastWeights,contrasts),contrasts[c]);
+    }
+    checkClose(districtCategoryShift(centre({50,50,50},{50,30,20},50),{0.,-1.,-1.}),-.5);
     // Linearising a count-scale mixture agrees with finite differences.
     auto account = centre({75,30}, {30,70}, 50);
     auto shifted = centre({75,30}, {30,70}, share(.00001));

@@ -54,6 +54,8 @@ parser.add_argument('--idle-hours', type=float, metavar='HOURS',
                     help='With --watch, exit after this many hours without a new forecast (default 14, 0 disables)')
 parser.add_argument('--complete-replay', metavar='RUN_ID',
                     help='Mark a saved replay complete on the selected servers after checking all published snapshots')
+parser.add_argument('--select-official', metavar='RUN_ID',
+                    help='Select a registered public live run for its election on the selected servers')
 parser.add_argument('--commentary-config', help='Override the run’s saved commentary settings with this JSON file')
 parser.add_argument('--once', action='store_true', help='Process currently ready packages, then exit')
 parser.add_argument('--prepare-only', action='store_true', help='Prepare packages without uploading (commentary only with an explicit override)')
@@ -95,7 +97,7 @@ env = environ.Env()
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 environ.Env.read_env(os.path.join(BASE_DIR, 'uploads/.env'))
 if args.commentary:
-    if any((args.watch, args.complete_replay, args.prepare_only, args.once, args.commentary_config,
+    if any((args.watch, args.complete_replay, args.select_official, args.prepare_only, args.once, args.commentary_config,
             timeseries, results, review, clear_cache, args.timeseries_mode != 'all')):
         parser.error('--commentary is a separate command. Use its article and destination options.')
     from live_pipeline.articles import article_payload, publish_article
@@ -106,25 +108,34 @@ if args.commentary:
         parser.error(str(error))
     selected = [name for name, active in (('local', upload_local), ('test', upload_test), ('remote', upload_remote)) if active]
     raise SystemExit(0 if publish_article(args.article_key, article, selected, env('AUTO_EMAIL'), env('AUTO_PASSWORD')) else 1)
-if args.complete_replay:
-    if any((args.watch, args.prepare_only, args.once, args.commentary_config, timeseries, results, review, clear_cache)):
-        parser.error('--complete-replay is a separate command; use it with the destination flags.')
+if args.complete_replay or args.select_official:
+    if any((args.watch, args.prepare_only, args.once, args.commentary_config, timeseries, results, review, clear_cache,
+            args.complete_replay and args.select_official, args.idle_hours is not None, args.timeseries_mode != 'all')):
+        parser.error('Use one run management command with the destination flags.')
     from live_pipeline.protocol import DESTINATIONS, Server, replay_manifest
     from live_pipeline.run_settings import check_trial_options, load_run
     selected = [name for name, active in (('local', upload_local), ('test', upload_test), ('remote', upload_remote)) if active]
     try:
-        folder, config = load_run(BASE_DIR, args.complete_replay, allow_path=True)
+        folder, config = load_run(BASE_DIR, args.complete_replay or args.select_official, allow_path=True)
         check_trial_options(config, selected)
-        publications = replay_manifest(folder, config)
+        if args.select_official and (config.get('kind'), config.get('visibility')) != ('live', 'public'):
+            raise ValueError('Only a public live run can be selected as official.')
+        if args.complete_replay:
+            publications = replay_manifest(folder, config)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     failed = False
     for name in selected:
         try:
-            receipt = Server(DESTINATIONS[name], env('AUTO_EMAIL'), env('AUTO_PASSWORD')).complete_replay(config, publications)
-            print(f"{name}: replay {config['run_id']} complete ({receipt['snapshot_count']} snapshots).", flush=True)
+            server = Server(DESTINATIONS[name], env('AUTO_EMAIL'), env('AUTO_PASSWORD'))
+            if args.select_official:
+                server.select_official(config)
+                print(f"{name}: {config['run_id']} is the official live forecast.", flush=True)
+            else:
+                receipt = server.complete_replay(config, publications)
+                print(f"{name}: replay {config['run_id']} complete ({receipt['snapshot_count']} snapshots).", flush=True)
         except (requests.RequestException, ValueError) as error:
-            print(f"{name}: could not mark {config['run_id']} complete: {error}", flush=True)
+            print(f"{name}: {config['run_id']}: {error}", flush=True)
             failed = True
     raise SystemExit(int(failed))
 if args.watch:

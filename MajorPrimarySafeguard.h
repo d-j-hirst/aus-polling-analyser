@@ -5,25 +5,25 @@
 // preferences at the same TPP if fewer minor-party ballots ultimately reach
 // Labor. Other seats help balance the changes against the statewide FP draw.
 // All primaries and changes are percentage points of a district's formal vote.
-// Preference rates are fractions of one source party's original ballots.
+// Preference rates are fractions of one source party's continuing ballots.
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <map>
+#include <optional>
 #include <string_view>
 #include <vector>
 
 namespace MajorPrimarySafeguard {
 
-// The 2022 replay first estimates how the historical Labor–Greens contest
-// changes the starting primaries. Applying the low-primary prior to that
-// reference would also change the spread used to fit the historical evidence.
-// Apply it to the subsequent odds calibration, live baseline and forecast.
-// The 2026 SA replay and Victorian forecast both use the safeguard throughout
-// calibration so their live starting estimates use the same low-primary rule.
+// Every election uses the safeguard in the forecast and its calibration.
+// The 2022 Victorian replay first measures the original primary spread to
+// fit the historical Labor–Greens pairing evidence (notably in Richmond).
+// Preserve that original spread only during its reference calculation.
 inline constexpr bool enabled(std::string_view election, bool estimatingPairingReference = false)
 {
-	return election == "2026sa" || election == "2026vic" || (election == "2022vic" && !estimatingPairingReference);
+	return !(estimatingPairingReference && election == "2022vic");
 }
 
 // The three separate sources are Greens, One Nation and grouped Others.
@@ -37,6 +37,7 @@ struct Source {
 	double fitted = 0.; // Rate after matching the seat TPP and partner leakage.
 	double requestedExchange = 0., availableExchange = 0.;
 	double release = 0., laborFraction = 0., receiveWeight = 0.;
+	double continuing = 1.; // Fraction of this source's voters reaching either major.
 };
 
 struct District {
@@ -44,7 +45,53 @@ struct District {
 	double labor = 0., coalition = 0., leakage = 0., laborTpp = 0.;
 	double shoulder = 0., laborNeed = 0., coalitionNeed = 0.;
 	std::array<Source,3> sources{};
+	// Includes *all* transferring parties. Used for the attainable TPP
+	// bounds when exhausting voters can change the final-count denominator.
+	std::optional<double> continuingDonorVotes;
 };
+
+// The opening FP calculation varies exhaustion by source, then adjusts the
+// district average against its history. Distribute that same change across
+// sources in proportion to the headroom to zero or one. Their weighted
+// average reproduces the district estimate, even at either endpoint.
+inline double adjustedExhaustion(double source, double mean, double district)
+{
+	if (district < mean) return source*(district/mean);
+	if (district > mean) return source+(1.-source)*((district-mean)/(1.-mean));
+	return source;
+}
+
+// Fit the source estimates from this same draw to the overall exhaustion
+// used to infer the district primaries. Only transferring parties appear in
+// rates. First preferences for a finalist always continue to that finalist.
+inline void matchDistrictExhaustion(std::map<int,double>& rates,
+	std::map<int,double> const& primaries, double district)
+{
+	double exhausted = 0., voters = 0.;
+	for (auto const& [party,rate] : rates) {
+		double const fp = primaries.at(party);
+		voters += fp;
+		exhausted += fp*rate;
+	}
+	if (voters <= 0.) return;
+	double const mean = std::clamp(exhausted/voters,0.,1.);
+	for (auto& [party,rate] : rates) rate = adjustedExhaustion(rate,mean,district);
+}
+
+// Express the TPP target and the party populations on the same denominator:
+// actual continuing ballots per 100 formal votes. At 55% TPP with ten votes
+// exhausting, Labor requires 49.5 of the original hundred.
+inline double continuingLaborVotes(std::map<int,double>& ballot, double tpp,
+	std::map<int,double> const& exhaustion)
+{
+	double continuing = 0.;
+	for (auto& [party,votes] : ballot) {
+		if (auto entry = exhaustion.find(party); entry != exhaustion.end())
+			votes *= 1.-entry->second;
+		continuing += votes;
+	}
+	return tpp*.01*continuing;
+}
 
 // Major parties have rarely fallen below about 6% in a general election.
 // This is a soft historical prior. The shoulder varies between 6 and 12%
@@ -52,7 +99,7 @@ struct District {
 // shortfall. At the typical shoulder of 9%, a near-zero draw requests about
 // six points. Weak support at the last election or a 25–50% independent
 // progressively relaxes the prior. A missing historical result supplies no
-// such evidence. The SA replay uses the same curve settings as Victoria.
+// such evidence.
 inline double requestedIncrease(double primary, double previous, double independent, double shoulder)
 {
 	double const local = previous > 0. ? std::min(previous/12.,1.) : 1.;
@@ -83,10 +130,10 @@ inline void planExchanges(District& district)
 	for (auto& source : district.sources) {
 		// Endpoints contain no usable odds information. Leave those rates
 		// alone, including a genuine zero or unanimous preference flow.
-		if (source.primary <= 0. || std::min({source.rate,1.-source.rate,source.fitted,
+		if (source.primary <= 0. || source.continuing <= 0. || std::min({source.rate,1.-source.rate,source.fitted,
 			1.-source.fitted,source.centre,1.-source.centre}) < 1e-7) continue;
 		double const target = shiftOdds(source.fitted,source.rate,source.centre);
-		double const exchange = source.primary*(source.fitted-target)/(1.-district.leakage);
+		double const exchange = source.primary*source.continuing*(source.fitted-target)/(1.-district.leakage);
 		if (exchange*need > 0.) {
 			source.requestedExchange = exchange;
 			capacity += std::abs(exchange);
@@ -133,7 +180,7 @@ inline void adjustPreferences(std::vector<District>& districts)
 			if (net*source.availableExchange < 0. && reserve > 0.)
 				exchange += source.availableExchange*std::min(1.,std::abs(net)/reserve);
 			if (exchange == 0.) continue;
-			double const revised = source.fitted-exchange*(1.-district.leakage)/source.primary;
+			double const revised = source.fitted-exchange*(1.-district.leakage)/(source.primary*source.continuing);
 			source.rate = shiftOdds(source.rate,source.fitted,revised);
 			source.fitted = revised;
 			district.labor += exchange;
@@ -163,7 +210,11 @@ inline void planPrimaryTransfers(District& district)
 		// converts to 40% Labor FP. With two Coalition candidates
 		// some of the new Coalition primaries also reach Labor, so
 		// fewer of the converted ballots need to become Labor primaries.
-		source.laborFraction = std::clamp((source.fitted-district.leakage)/(1.-district.leakage),0.,1.);
+		// A minor ballot converted to major FP is certain to continue.
+		// For the fraction previously expected to exhaust, split these new
+		// continuing votes at the seat's target TPP to preserve that share.
+		double const laborFraction = std::lerp(district.laborTpp*.01,source.fitted,source.continuing);
+		source.laborFraction = std::clamp((laborFraction-district.leakage)/(1.-district.leakage),0.,1.);
 		double const affinity = (district.laborNeed*source.laborFraction +
 			district.coalitionNeed*(1.-source.laborFraction))/need;
 		source.release = source.primary*affinity;
@@ -177,7 +228,7 @@ inline void planPrimaryTransfers(District& district)
 	// to Coalition FP then uses some Labor transfers too. Keep the TPP
 	// reachable even if almost no such transfers remain in this draw.
 	double const laborVotesUsed = laborCapacity+district.leakage*coalitionCapacity;
-	if (district.leakage > 0. && laborVotesUsed > 0.) {
+	if (!district.continuingDonorVotes && district.leakage > 0. && laborVotesUsed > 0.) {
 		double const transfers = district.laborTpp-district.labor-district.leakage*district.coalition;
 		scale = std::min(scale,std::max(0.,transfers)/laborVotesUsed);
 	}
@@ -207,16 +258,39 @@ inline void adjustPrimaries(std::vector<District>& districts)
 	double feasible = 1.;
 	for (auto const& district : districts) {
 		double laborCost = 0., coalitionCost = 0.;
+		double continuingDonorChange = 0., exhaustedChange = 0., releasedLabor = 0., releasedCoalition = 0.;
 		for (std::size_t j = 0; j < district.sources.size(); ++j) {
 			if (pool.receiveWeight[j] == 0.) continue;
 			double const weight = district.sources[j].receiveWeight/pool.receiveWeight[j];
 			laborCost += weight*pool.labor[j];
 			coalitionCost += weight*(pool.released[j]-pool.labor[j]);
+			if (district.continuingDonorVotes) {
+				auto const& source = district.sources[j];
+				double const netPrimary = weight*pool.released[j]-source.release;
+				continuingDonorChange += netPrimary*source.continuing;
+				exhaustedChange += netPrimary*(1.-source.continuing);
+				releasedLabor += source.release*source.laborFraction;
+				releasedCoalition += source.release*(1.-source.laborFraction);
+			}
 		}
 		// All receivers retain at least the typical 9% shoulder, even when
 		// several sources need compensation in the same simulated election.
 		if (laborCost > 0.) feasible = std::min(feasible,(district.labor-9.)/laborCost);
 		if (coalitionCost > 0.) feasible = std::min(feasible,(district.coalition-9.)/coalitionCost);
+		if (district.continuingDonorVotes) {
+			// Compensating districts can have very different exhaustion rates.
+			// Check both finalists can still reach the target using the transfers
+			// that actually continue. One common scale keeps each party's total.
+			double const donors = *district.continuingDonorVotes;
+			double const target = district.laborTpp*.01;
+			double const transfers = target*(district.labor+district.coalition+donors)
+				-district.labor-district.leakage*district.coalition;
+			double const change = laborCost-releasedLabor+district.leakage*(coalitionCost-releasedCoalition)
+				-target*exhaustedChange;
+			if (change < 0.) feasible = std::min(feasible,std::max(0.,transfers)/(-change));
+			if (change > continuingDonorChange) feasible = std::min(feasible,
+				std::max(0.,donors-transfers)/(change-continuingDonorChange));
+		}
 	}
 	for (auto& district : districts) {
 		double laborChange = 0., coalitionChange = 0.;

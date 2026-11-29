@@ -1,5 +1,8 @@
 #pragma once
+
+#include "LiveMinorCategory.h"
 #include "LivePartialCount.h"
+#include "LiveCategoryReversion.h"
 #include "LiveIndependentFlow.h"
 #include "LiveNewVotes.h"
 #include "LiveFpEvidence.h"
@@ -77,6 +80,7 @@ public:
   // above for booth comparisons and export. Empty at all higher levels.
   std::optional<double> geographicPoolingDeviation;
   std::optional<double> tppDeviation; // observed deviation from baseline
+  LiveCategoryReversion::Swing ordinaryTpp; // Same comparison restricted to election-day returns.
   std::map<int, double> specificFpDeviations; // deviations reduced according to confidence level
   std::optional<double> specificTppDeviation; // deviations reduced according to confidence level
   std::optional<double> preferenceFlowDeviation; // deviation from baseline preference flows
@@ -222,6 +226,7 @@ public:
   std::optional<LiveFederalDeclarations::Estimate> federalDeclaration;
   // Trial shifts in log odds for this place's outstanding FP, keyed by ballot ID.
   std::map<int,double> historicalSupportTilts;
+  std::optional<LiveMinorCategory::Target> minorCategoryTarget;
 
   // Booths from a different seat are much less reliable for extrapolation
   // so we use this to make sure they're treated differently
@@ -290,6 +295,7 @@ public:
   // units until the ranking count has selected the finalists.
   std::optional<int> secondaryIndependent;
   bool namedIndependentMatches = true;
+  bool liveIndependentUsesOwnHistory = false;
   bool namedIncumbentMatches = true;
 
   std::map<int, double> finalSpecificFpDeviations; // deviations taking into account change in voter categories
@@ -889,6 +895,8 @@ private:
 
   void measureFpBoothTypeBiases();
   void measureTppBoothTypeBiases();
+  void measureOutstandingOrdinarySwing();
+  double openingBoothTpp(Booth const& booth) const;
 
   using BlindFpProjections = std::vector<std::map<int,double>>;
   BlindFpProjections recomposeVoteCounts();
@@ -899,6 +907,8 @@ private:
     LiveFpEvidence::Shares const& factors, LiveFederalDeclarations::Prior const& prior, int party);
   LiveFpEvidence::Unit fpEvidenceUnit(int boothIndex, bool varied = false) const;
   void applyFpEvidence(int boothIndex);
+  void prepareMinorCategoryTargets();
+  void prepareBorrowedCategorySpreads();
   void refreshFpEvidenceProjections();
   void prepareTppProjectionSensitivities();
   void prepareSeatTppProjectionSensitivities(int seatIndex);
@@ -906,8 +916,11 @@ private:
   double fpEvidenceNormalStdDev(int seatIndex, int partyId, double localStdDev) const;
   double fpEvidenceDisagreement(int seatIndex, int partyId, double quantile) const;
   void prepareFpIntegration(BlindFpProjections const& blind);
+  double fpCategoryDeviation(Booth const& booth, int party) const;
   void prepareOrdinaryFpFit(int seatIndex, BlindFpProjections const& blind,
     LiveData::FpIntegrationInformation& information) const;
+  std::vector<double> fittedBatchFp(int index, std::map<int,size_t> const& namedBallot,
+    std::vector<double> const& fitted) const;
   void prepareFpBoothComparisons(int seatIndex, BlindFpProjections const& blind,
     LiveData::FpIntegrationInformation& information) const;
   std::vector<LiveData::FpIntegrationInformation> fpIntegrationCentres() const;
@@ -944,6 +957,7 @@ private:
     // account, not the whole district tally containing incremental FP batches.
     std::vector<LivePartialCount::Counts> seatCurrentVotes;
   };
+  std::shared_ptr<OrdinaryFpHierarchy const> ordinaryFpHierarchy;
   OrdinaryFpHierarchy collectOrdinaryFpEvidence() const;
   void aggregateOrdinaryFpEvidence(OrdinaryFpHierarchy& hierarchy) const;
   void conditionOrdinaryFpEvidence(OrdinaryFpHierarchy& hierarchy) const;
@@ -952,9 +966,10 @@ private:
   LiveNewVotes::Shares declarationFpContext(bool allowCurrentData, int boothIndex,
     OrdinaryFpHierarchy const* hierarchy = nullptr) const;
   std::map<int,double> projectUnreportedFp(bool allowCurrentData, int boothIndex, double currentVoteTarget,
-    OrdinaryFpHierarchy const* hierarchy = nullptr) const;
+    OrdinaryFpHierarchy const* hierarchy = nullptr, Booth const* categorySource = nullptr) const;
   void projectDeclarationFp(int boothIndex);
   LiveNewVotes::Shares composeDeclarationFp(int boothIndex) const;
+  LiveNewVotes::Shares composeDeclarationFp(int boothIndex, LiveNewVotes::Shares const& context) const;
   void updateDeclarationFpProgress(int boothIndex);
   void projectCountedOrdinaryFp(int boothIndex);
   void clearFpProjection(int boothIndex);
@@ -1052,6 +1067,7 @@ private:
   std::optional<double> offsetSpecificTppDeviation; // offset to account for new booths, redistribution, etc
 
   std::map<Results2::Booth::Type, double> boothTypeTppBiases;
+  LiveCategoryReversion::Evidence categoryReversionEvidence;
   std::map<Results2::VoteType, double> voteTypeTppBiases;
   std::map<Results2::Booth::Type, double> boothTypeTppBiasStdDev;
   std::map<Results2::VoteType, double> voteTypeTppBiasStdDev;
@@ -1094,6 +1110,12 @@ private:
     double countedFirst = 0, countedSecond = 0, excessTcp = 0;
   };
   using LearnedDistrict = std::map<PreferenceModel::Pair,LearnedPair>;
+  struct RankedBoothPools {
+    double countedFirst = 0, countedSecond = 0;
+    PreferenceModel::Shares pending, future;
+  };
+  RankedBoothPools rankedBoothPools(Booth const& booth, Seat const& seat, PreferenceModel::Pair pair) const;
+  std::map<int,nlohmann::json> rankedBoothBenchmarks(size_t seatIndex, nlohmann::json& seatJson) const;
   std::shared_ptr<std::vector<LearnedDistrict> const> learnedPreferences;
   std::shared_ptr<LiveStatewidePreferences::Election const> statewidePreferences;
   int preferenceModelParty(int party, Seat const& seat) const;

@@ -526,28 +526,22 @@ def booth_difference(value):
 
 
 def mixed_pair_returns(packet, row, projection, rival, endpoints, groups):
-    """Compare fresh FP-only and measured TCP returns for the same non-classic pair.
+    """Compare fresh FP-only and measured TCP returns for the same finalists.
 
-    The FP booth estimate holds the earlier preference split fixed. Multiplying
-    its change by the ballot count puts both returns on a comparable scale for
-    choosing what to report. It does not attribute the district-wide revision
-    to a particular booth, since returns can also change the remaining forecast.
+    When available, the TCP estimate from FP holds the earlier preference
+    split fixed. Otherwise the observed FP gap can be reported alongside a
+    separate TCP count, without estimating how those FP votes will transfer.
+    Neither comparison isolates a booth's effect on the district forecast.
     """
     party, seat = row['party_id'], row['seat']
     if (not endpoints or not projection or rival != projection.opponent or projection.before is None
-            or packet.get('input_revision_changed') or {party, rival} == {'0', '1'}):
+            or packet.get('input_revision_changed')):
         return None
     shift = projection.after - projection.before
-    if abs(shift) < .1 or shift * row['change_pp'] <= 0:
-        return None
-    for endpoint in endpoints:
-        pairs = endpoint['seats'][seat].get('pairing_percent', {})
-        if max(pairs.get(party+'/'+rival, 0), pairs.get(rival+'/'+party, 0)) <= 65:
-            return None
 
     # Revisions to existing counts cannot be compared using the entire booth
     # size as if it had just arrived. Require a separate fresh return on each
-    # ledger and a TCP estimate covering every FP booth in its pooled result.
+    # ledger. Use a same-pair TCP estimate for the FP booths when available.
     if len(groups) != 2 or not all(g['first'] for g in groups):
         return None
     ledgers = {g['ledger']: g for g in groups}
@@ -555,28 +549,53 @@ def mixed_pair_returns(packet, row, projection, rival, endpoints, groups):
         return None
     fp, tcp = ledgers['FP'], ledgers['TCP']
     estimates = fp.get('tcp_estimates') or {}
-    if (set(estimates) != {party, rival} or set(tcp['pair']) != {party, rival}
-            or rival not in fp['rates']):
+    if set(tcp['pair']) != {party, rival} or rival not in fp['rates']:
         return None
-    before, after = estimates[party]
-    fp_votes = fp['ballots'] * (after-before) / 100
-    share, difference = tcp['rates'][party]
-    tcp_votes = tcp['ballots'] * difference / 100
-    # Ordinarily lead with the measured TCP. Lead with FP when the projected
-    # same-pair difference at its booths is at least ten ballots and twice the
-    # measured difference, even if both point the same way. The district FP
-    # gap must corroborate it.
-    if (fp_votes*shift <= 0 or abs(fp_votes) < max(10, 2*abs(tcp_votes))
-            or (fp['rates'][party][1]-fp['rates'][rival][1])*shift <= 0):
+    primary_gap = fp['rates'][party][1] - fp['rates'][rival][1]
+    if estimates:
+        if set(estimates) != {party, rival}:
+            return None
+        before, after = estimates[party]
+        booth_shift = after-before
+    else:
+        # Ranked preferences for a whole category need not supply a TCP
+        # benchmark for an individual booth. The two primary shares can
+        # still be compared with their own earlier estimates. Older saved
+        # pools can establish separate locations when each names one booth.
+        distinct_booths = fp.get('units') == tcp['units'] == 1 and fp['locations'] != tcp['locations']
+        if not fp.get('fp_only', distinct_booths):
+            return None
+        booth_shift = primary_gap
+    _, difference = tcp['rates'][party]
+    # One return can meet expectations while the other misses, or the two
+    # can point opposite ways. Readers need both observations even if the
+    # district estimate is unchanged. Compare their directions at the same
+    # precision used to describe them; neither proves what moved the seat.
+    fp_gap, tcp_gap = round(booth_shift, 1), round(difference, 1)
+    conflicting = fp_gap != tcp_gap and fp_gap*tcp_gap <= 0
+    if not conflicting:
+        # Where they agree, the measured TCP is normally sufficient. An FP
+        # result can still lead when it represents the larger vote difference
+        # and the projected district figures corroborate its direction.
+        if not estimates:
+            return None
+        fp_votes = fp['ballots'] * booth_shift / 100
+        tcp_votes = tcp['ballots'] * difference / 100
+        if ({party, rival} == {'0', '1'} or abs(shift) < .1 or shift*row['change_pp'] <= 0
+                or fp_votes*shift <= 0 or abs(fp_votes) < max(10, 2*abs(tcp_votes))
+                or primary_gap*shift <= 0):
+            return None
+        for endpoint in endpoints:
+            pairs = endpoint['seats'][seat].get('pairing_percent', {})
+            if max(pairs.get(party+'/'+rival, 0), pairs.get(rival+'/'+party, 0)) <= 65:
+                return None
+    district_gap, _ = district_primary_evidence(packet, row, projection, endpoints,
+                                                minimum_gap_pp=None if conflicting else .1)
+    if not conflicting and not district_gap:
         return None
-    district_gap, _ = district_primary_evidence(packet, row, projection, endpoints)
-    if not district_gap:
-        return None
-    where = ('In ' if tcp['declaration'] else 'At ') if tcp['units'] == 1 else 'Across '
-    direction = 'the TCP count went the other way. ' if tcp_votes*shift < 0 else ''
-    contrast = (f'{where}{tcp["locations"]}, '+direction+f'{candidate(seat, party)} '
-                f'received **{share:.1f}%** of **{tcp["ballots"]:,}** TCP votes against {candidate(seat, rival)}, '
-                + booth_difference(difference) + '.')
+    contrast, _, _ = cumulative_count_point(tcp, packet, row, rival, projection, endpoints, False)
+    if estimates and fp_gap*tcp_gap < 0:
+        contrast = contrast.replace(candidate(seat, party), 'the TCP count went the other way. '+candidate(seat, party), 1)
     return fp, district_gap, contrast
 
 
@@ -715,7 +734,7 @@ def explanatory_booth_tcp_shift(group, projection, quoted_parties):
     return False
 
 
-def booth_tcp_context(seat, group, projection, party, quoted_parties):
+def booth_tcp_context(seat, group, projection, party, quoted_parties, compare_returns=False):
     """Return the displayed TCP estimate from FP and its gap in percentage points.
 
     The estimate uses the earlier preference rates. Return no gap when this
@@ -726,7 +745,7 @@ def booth_tcp_context(seat, group, projection, party, quoted_parties):
     if not projection or group['ledger'] != 'FP' or set(estimates) != {party, projection.opponent}:
         return '', None
     dominant = projection.pairing_percent is not None and projection.pairing_percent > 65
-    if not dominant and not explanatory_booth_tcp_shift(group, projection, quoted_parties):
+    if not (dominant or compare_returns) and not explanatory_booth_tcp_shift(group, projection, quoted_parties):
         return '', None
     # Either finalist can trigger the comparison. Quote the first FP
     # candidate's share and direction to keep both sentences in order.
@@ -823,7 +842,7 @@ def fresh_fp_comparison(groups, selected, seat, party, rival):
     return None
 
 
-def cumulative_count_point(group, packet, row, rival, projection, endpoints, headline_rival):
+def cumulative_count_point(group, packet, row, rival, projection, endpoints, headline_rival, compare_returns=False):
     """Describe a first return or a revision to a tally, including any earlier
     same-pair comparison. An identifiable addition to an existing count gets
     its own comparison for just the newly reported ballots instead."""
@@ -882,7 +901,7 @@ def cumulative_count_point(group, packet, row, rival, projection, endpoints, hea
         both_below = row['change_pp'] >= .5 and rival_gap <= gap <= -1
         # If both contenders' win chances earned a headline, give both FP
         # results even when each polled close to the earlier booth estimate.
-        if headline_rival or contrary_shortfall or both_below or (abs(rival_gap) >= 1 and abs(gap-rival_gap) >= 1):
+        if headline_rival or compare_returns or contrary_shortfall or both_below or (abs(rival_gap) >= 1 and abs(gap-rival_gap) >= 1):
             quoted_parties.append(rival)
             point += f' {candidate(seat, rival)} received **{rival_share:.1f}%**, '+booth_difference(rival_gap)+'.'
             lead_gap = gap-rival_gap
@@ -892,7 +911,7 @@ def cumulative_count_point(group, packet, row, rival, projection, endpoints, hea
         gap -= rival_gap
         if projection and not packet.get('input_revision_changed'):
             point += other_opponent_primary(group, row, rival, projection.opponent, endpoints, packet['entities'])
-    tcp_context, implied_tcp_gap = booth_tcp_context(seat, group, projection, party, quoted_parties)
+    tcp_context, implied_tcp_gap = booth_tcp_context(seat, group, projection, party, quoted_parties, compare_returns)
     return point + tcp_context, gap, implied_tcp_gap
 
 
@@ -905,15 +924,25 @@ def supporting_booth(packet, row, minimum_ballots=10, projection=None, rival=Non
     Otherwise prefer a matched TCP, then FP."""
     seat, party = row['seat'], row['party_id']
     pools = packet['rule_context']['pools'].get(seat, {}).get(party, [])
-    candidates = [g for g in pools if g['changed'] >= minimum_ballots and (not tcp_only or g['ledger'] == 'TCP') and
+    comparable = [g for g in pools if g['changed'] > 0 and (not tcp_only or g['ledger'] == 'TCP') and
                   (g['ledger'] == 'FP' or
                    (seat not in packet.get('retained_tcp_only_published_zero_at_both_ends', ()) and
                     (not modal or set(modal) == set(g['pair'])) and
                     (not projection or projection.opponent in g['pair'])))]
+    candidates = [g for g in comparable if g['changed'] >= minimum_ballots]
     if not candidates:
         return None
-    attributed = (attributed_count(packet, row, projection, rival, endpoints, candidates) or
-                  mixed_pair_returns(packet, row, projection, rival, endpoints, candidates))
+    attributed = attributed_count(packet, row, projection, rival, endpoints, candidates)
+    if not attributed or not attributed[2]:
+        mixed = mixed_pair_returns(packet, row, projection, rival, endpoints, comparable)
+        if mixed and attributed:
+            # Keep the district account's explanation and show the other
+            # local return even when it had little effect on the district.
+            contrast = mixed[2] if attributed[0]['ledger'] == 'FP' else cumulative_count_point(
+                mixed[0], packet, row, rival, projection, endpoints, headline_rival, compare_returns=True)[0]
+            attributed = (attributed[0], attributed[1], contrast)
+        elif mixed:
+            attributed = mixed
     group = attributed[0] if attributed else max(candidates, key=lambda g: (
         bool(projection) and g['ledger'] == 'TCP', g['changed'], g['ledger'] == 'TCP'))
     # A measured TCP between two finalists cannot say whether a third party
@@ -953,7 +982,7 @@ def supporting_booth(packet, row, minimum_ballots=10, projection=None, rival=Non
             gap -= increment['shares'][rival]-increment['remaining_shares'][rival]
     else:
         point, gap, implied_tcp_gap = cumulative_count_point(group, packet, row, rival, projection, endpoints,
-                                                             headline_rival)
+                                                             headline_rival, compare_returns=bool(attributed and attributed[2]))
     partial = group.get('partial_categories', {})
     for category, (tcp_total, fp_total) in sorted(partial.items()):
         point += (f' The {category} count also has TCP results for **{tcp_total:,}** of **{fp_total:,}** FP votes. '
@@ -1100,7 +1129,8 @@ def quiet_count_story(packet, endpoints):
             if confidence:
                 booth = supporting_booth(packet, row, minimum_ballots=100, projection=projection,
                                         rival=rival, endpoints=endpoints) if projection else None
-                points = [count_detail(packet, seat, with_forecast_range=True), booth.point if booth else None, confidence]
+                points = [count_detail(packet, seat, with_forecast_range=True), booth.point if booth else None,
+                          booth.contrast if booth else None, confidence]
                 return district_headline(packet, row), {
                     'seats': [seat], 'text': '\n- '.join([f'In {{seat:{seat}}}:', *filter(None, points)])}
         booth = supporting_booth(packet, row, minimum_ballots=100, projection=projection,
@@ -1129,8 +1159,10 @@ def quiet_count_story(packet, endpoints):
         points = [booth.point]
         if matchups:
             headline = district_headline(packet, row, booth=booth)
-        elif multiple:
+        elif multiple and not booth.contrast:
             points[0] += ' Other local counts also changed.'
+        if booth.contrast:
+            points.insert(1 if booth.count_type == 'FP' else 0, booth.contrast)
         if matchups:
             points.extend(matchups)
         elif projection:
@@ -1338,9 +1370,10 @@ def ranked_count_detail(packet, seat, party, projection=None):
     return LocalCount(location, group['newly_counted'], point, after-before, 'TCP', group['units'])
 
 
-def count_revision_headline(packet):
+def append_count_revision(packet, headlines, notes):
     """A substantial administrative correction can matter even in a safe seat.
-    Report at most one. A matched transfer names both categories, counting each
+    Report at most one. A standalone fall in a location's tally goes in the
+    supplementary notes. A matched transfer names both categories, counting each
     ballot once. Otherwise look for a fall in a booth's FP total or a change
     in candidate allocations at the same total. A disappearance or a TCP reset
     alone cannot establish a booth recheck."""
@@ -1350,7 +1383,7 @@ def count_revision_headline(packet):
         ledger = 'first-preference' if size == row['fp_votes'] else 'two-candidate-preferred'
         text = (f"In {{seat:{row['seat']}}}, **{size:,}** {ledger} votes appear to have been "
                 f"moved from the {row['from']} count to the {row['to']} count.")
-        stories.append((size, text))
+        stories.append((size, text, headlines))
     for event in packet['evidence']:
         if event['kind'] != 'booths' or not event.get('seat'):
             continue
@@ -1364,17 +1397,19 @@ def count_revision_headline(packet):
         if removed >= 100:
             text = (f"In {{seat:{event['seat']}}}, the reported first-preference total for {name} "
                     f"fell by **{removed:,} votes** to **{new_total:,}**.")
-            stories.append((removed, text))
+            stories.append((removed, text, notes))
         elif (removed == 0 and before.keys() == after.keys() and event['before'].get('count_to_projection_ids')
               == event['after'].get('count_to_projection_ids')):
             moved = activity.affected_ballots(before, after)
             text = (f"In {{seat:{event['seat']}}}, the allocation of **{moved:,}** first preferences between "
                     f"candidates changed at {name}. The total stayed at **{new_total:,} votes**.")
-            stories.append((moved, text))
-    # This threshold is for a headline about the administration of the count.
+            stories.append((moved, text, headlines))
+    # This threshold is for a standalone item about the administration of the count.
     # Smaller rechecks can still feature through their effect on a close race.
-    material = [(size, text) for size, text in stories if size >= 100]
-    return max(material)[1] if material else None
+    if stories:
+        size, text, destination = max(stories, key=lambda story: story[:2])
+        if size >= 100 and all(token in packet['entities'] for token in display.TOKEN.findall(text)):
+            destination.append(text)
 
 
 def preference_sample_point(packet, seat, matchup=None):
@@ -1456,7 +1491,7 @@ def accumulating_primary_point(seat, favoured, other, check, means):
     return None
 
 
-def district_primary_evidence(packet, row, projection, endpoints):
+def district_primary_evidence(packet, row, projection, endpoints, minimum_gap_pp=.2):
     """Test whether the extra weight given to the local count helps explain
     the published FP gap between the two finalists. The diagnostic estimates
     the effect at the FP stage only, before preferences and finalist selection.
@@ -1477,8 +1512,17 @@ def district_primary_evidence(packet, row, projection, endpoints):
     published = [sign*(m[party]-m[rival]) for m in means]
     change = published[1] - published[0]
     favoured, other = (party, rival) if sign > 0 else (rival, party)
-    gap = ((f'Across the seat, the projected mean FP gap shifted **{change:.1f} pp** '
-            f'towards {candidate(seat, favoured)} relative to {candidate(seat, other)}.') if change >= .2 else None)
+    gap = None
+    # Opposing local results call for the actual district outcome, including
+    # an unchanged gap or a move the other way. Elsewhere the gap is used
+    # only when it corroborates a revision large enough to discuss.
+    if minimum_gap_pp is None and round(change, 1) == 0:
+        gap = (f'Across the seat, the projected mean FP gap between {candidate(seat, party)} '
+               f'and {candidate(seat, rival)} was little changed.')
+    elif minimum_gap_pp is None or change >= minimum_gap_pp:
+        ahead, behind = (favoured, other) if change > 0 else (other, favoured)
+        gap = (f'Across the seat, the projected mean FP gap shifted **{abs(change):.1f} pp** '
+               f'towards {candidate(seat, ahead)} relative to {candidate(seat, behind)}.')
     check = packet['rule_context'].get('primary_weight_checks', {}).get(seat, {})
     remaining = [check.get(p, {}).get('remaining_fp') for p in (favoured, other)]
     if all(remaining) and change > 0:
@@ -1930,7 +1974,7 @@ def district_story(packet, row, endpoints, concise=False, review_flags=None):
             rival = projection.opponent
         booth = supporting_booth(packet, row, projection=projection, rival=rival, endpoints=endpoints,
                                  headline_rival=bool(other))
-        if not booth or (booth.count_type == 'FP' and not booth.attribution):
+        if not booth or (booth.count_type == 'FP' and not (booth.attribution or booth.contrast)):
             # If individual TCP estimates are unavailable, the ranked model
             # can still compare the same group of ballots at the two dates.
             # A matched transfer count is more direct evidence than FP alone.
@@ -2018,7 +2062,7 @@ def district_story(packet, row, endpoints, concise=False, review_flags=None):
             # compare the district revision with that estimate. Other
             # candidates' preferences can outweigh the raw FP gap.
             local_gap = implied_tcp_gap
-        if (booth and booth.count_type and local_gap is not None and projection.before is not None and
+        if (booth and booth.count_type and not booth.contrast and local_gap is not None and projection.before is not None and
                 (implied_tcp_gap is not None or booth.count_type == 'TCP' or rival in (None, projection.opponent)) and
                 abs(local_gap) >= 1 and abs(projection.after - projection.before) >= .1 and
                 local_gap * (projection.after - projection.before) < 0):
@@ -2147,7 +2191,11 @@ def district_story(packet, row, endpoints, concise=False, review_flags=None):
         by_importance = (sample, matchup, challenger_fp, *tcp_context, prefs, local_count,
                          revision_point, sources, transfers, fresh_fp, qualification,
                          confidence, projected_share, contrast)
-        observations = (next((p for p in by_importance if p), None),)
+        chosen = next((p for p in by_importance if p), None)
+        if chosen == local_count and contrast:
+            observations = (local_count, contrast) if booth.count_type == 'FP' else (contrast, local_count)
+        else:
+            observations = (chosen,)
     else:
         # Keep the overall win outlook first, then show the primary evidence
         # before the change in who makes the final two. A contrast belongs to
@@ -2265,11 +2313,6 @@ def write(packet, endpoints=None, rule_context=None, window=None, review_flags=N
     packet = dict(packet, entities=entities, rule_context=rule_context)
     packet.update(rule_context.get('district_inputs', {}))
     headlines = election_headlines(packet, endpoints, window)
-    for warning in packet.get('possible_booth_errors', []):
-        seat, booth = warning['seat'], warning['booth']
-        confidence = display.decimal(warning['confidencePercent'])
-        headlines.append(f'In {{seat:{seat}}}, the reported preference split at {booth} looks unusual. '
-                         f'The model applies a correction in **{confidence}%** of simulations.')
     sections = []
     # On a busy long comparison, the overview can explain a pattern spanning
     # many races. Reserve detailed seat accounts for the two largest stories.
@@ -2314,9 +2357,8 @@ def write(packet, endpoints=None, rule_context=None, window=None, review_flags=N
         headlines.append(f'In {{seat:{seat}}}, a preference sample was reported.')
         if not overview:
             sections.append({'seats': [seat], 'text': f'In {{seat:{seat}}}:\n- '+point})
-    revision = count_revision_headline(packet)
-    if revision and all(t in entities for t in display.TOKEN.findall(revision)):
-        headlines.append(revision)
+    count_notes = []
+    append_count_revision(packet, headlines, count_notes)
     if packet.get('input_revision_changed'):
         headlines.insert(0, 'Forecast inputs also changed during this period.')
     if not headlines:
@@ -2328,11 +2370,14 @@ def write(packet, endpoints=None, rule_context=None, window=None, review_flags=N
         if section:
             sections.append(section)
     if headlines:
-        summary = '\n- '.join(['Key changes:', *headlines])
+        summary = '\n- '.join(['Key changes:', *display.limit_seat_headlines(headlines)])
     elif (packet.get('count_activity') or {}).get('known'):
         summary = activity.QUIET_RESULTS + '.'
     else:
         summary = 'There is insufficient comparable count evidence to explain this update.'
+    notes = display.additional_notes(packet, count_notes)
+    if notes:
+        sections.append(notes)
     summary = abbreviate_counts(summary)
     used = set(display.TOKEN.findall(summary))
     for section in sections:
@@ -2390,9 +2435,13 @@ def append_editions(results, requests, forecast_id, load_summary=None, review_fl
         summary, sections, entities = editions[key]
         # The same two forecasts can supply several windows. Write the period
         # after reusing the edition, so even a quiet notice names the right one.
-        if not sections and summary == activity.QUIET_RESULTS + '.':
+        if summary == activity.QUIET_RESULTS + '.':
             period = activity.comparison_period(window, request['packet'].get('actual_seconds'))
             summary = f'{activity.QUIET_RESULTS} {period}.'
+        if sections and not summary.startswith('Key changes:\n'):
+            # The website renders all developments as bullet lists when the
+            # summary uses this heading, including a quiet update with notes.
+            summary = 'Key changes:\n- ' + summary
         if rules_only:
             combined[window] = {'status': 'complete', 'source': 'local', 'kind': 'rules_based',
                                 'format': 'seat-bullets-v1' if sections or summary.startswith('Key changes:') else 'inline-figures-v1',

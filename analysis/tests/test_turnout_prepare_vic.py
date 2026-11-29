@@ -58,6 +58,50 @@ class VotingStatisticsTests(unittest.TestCase):
 
 
 class PrepareVicTests(unittest.TestCase):
+    def test_election_day_closure_only_reallocates_that_districts_ordinary_votes(self):
+        districts = {'East': dict(enrolment=1000, booths=[
+            dict(id=1, name='Gardens'), dict(id=2, name='North'), dict(id=3, name='South')]),
+            'West': dict(enrolment=1000, booths=[dict(id=4, name='Gardens')])}
+        metadata = {name: {'sRegion': 'Example'} for name in districts}
+        previous = {seat: dict(booths={b['name']: dict(fp={'0': b['id'] * 100})
+            for b in row['booths']}) for seat, row in districts.items()}
+        historical = dict(seat_totals=[dict(seat_name=s, enrolment=1000, total_ballots=900,
+            formal_votes=840) for s in districts], vote_types=[dict(seat_name=s, canonical_category=c,
+            coverage='complete', formal_votes=140) for s in districts for c in preparation.SOURCE_GROUPS])
+        notice = dict(seat='East', id=1, name='Gardens', reason='Flooding.')
+        settings = dict(election='2026vic', parameter_preset='2022vic/earlier_only', preparation_samples=2,
+            count_draws=1, schedule=dict(poll_close='2026-11-28T18:00:00', ppvc_reporting_decay=False),
+            early_postal_history=dict(common_relative_sd=.15, district_relative_sd=.15))
+        def build(notices):
+            return preparation.configuration(dict(settings, closed_ordinary_booths=notices),
+                districts, metadata, historical, previous, [])
+
+        original, _ = build([])
+        revised, audit = build([notice])
+        self.assertEqual(revised['inputs'], original['inputs'])
+        self.assertEqual([u for u in revised['units'] if u['seat'] or u['kind'] != 'ordinary'],
+                         [u for u in original['units'] if u['seat'] or u['kind'] != 'ordinary'])
+        closed, north, south = [u for u in revised['units'] if u['seat'] == 0 and u['kind'] == 'ordinary']
+        self.assertTrue(closed['closed'])
+        self.assertEqual((closed['name'], closed['weight'], closed['closure_reason']), ('Gardens', 0, 'Flooding.'))
+        self.assertEqual([north['weight'], south['weight']], [.4, .6])
+        self.assertEqual(audit['districts'][0]['ordinary_booths'][0]['closure'], notice)
+        redirected, _ = build([dict(notice, reported_at=dict(id=2, name='North'))])
+        self.assertEqual(redirected['inputs'], original['inputs'])
+        self.assertEqual([u['weight'] for u in redirected['units'] if u['seat'] == 0 and u['kind'] == 'ordinary'],
+                         [0, .5, .5])
+        self.assertEqual([u for u in redirected['units'] if u['seat'] or u['kind'] != 'ordinary'],
+                         [u for u in original['units'] if u['seat'] or u['kind'] != 'ordinary'])
+        for recipient in [dict(id=1, name='Gardens'), dict(id=2, name='Wrong'), dict(id=4, name='Gardens')]:
+            with self.assertRaisesRegex(ValueError, 'Invalid reporting booth'):
+                build([dict(notice, reported_at=recipient)])
+        partly_redirected, _ = build([dict(notice, reported_at=dict(
+            id=2, name='North', share=.8, other_booths=[dict(id=3, name='South')]))])
+        self.assertEqual([u['weight'] for u in partly_redirected['units'] if u['seat'] == 0 and u['kind'] == 'ordinary'],
+                         [0, 280 / 600, 320 / 600])
+        with self.assertRaisesRegex(ValueError, 'Invalid ordinary booth closure'):
+            build([dict(notice, id=4)])
+
     def test_split_early_conserves_each_candidate_and_records_measured_centres(self):
         weights = early.district_weights(.75, 3000, 120)
         self.assertEqual(weights, {'EVC early': .75, 'Mobile early': .03, 'Other early': .22})

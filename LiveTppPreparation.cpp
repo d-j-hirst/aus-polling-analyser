@@ -218,6 +218,12 @@ void LiveV2::Election::prepareClassicPreferenceAccounts() {
                 for (auto const& [side,n] : received) transfers[partyGroup(source)][partyGroup(side)] += n;
             LiveFpTpp::addBooth(account,grouped(origins.fp),grouped(booth.node.fpVotesProjected),
                 grouped(bounds),transfers);
+            // Guaranteed bounds can contain inferred allocations after an FP
+            // recheck. Learn only from the published pair and its own FP batch.
+            // A different finalist or a substantially unmatched count is never
+            // evidence about preferences for this pair.
+            if (!revised && countedCoalitionPair(original,coalitionFinalist(booth)))
+                LiveFpTpp::recordLocalTransfers(account,grouped(origins.fp),grouped(original));
         }
     }
     classicPreferenceAccounts = std::move(accounts);
@@ -268,6 +274,7 @@ std::optional<LiveSourceSeatTcp::Curve> LiveV2::Election::sourceAreaCurve(Seat c
                 v.countedFirst = measured.at(0);
             }
             v.pending = LivePartialCount::total(measured)==0 && n.totalTcpVotesCurrent()==0;
+            if (!classic && v.pending) v.boothIndex = index;
         }
         venues.push_back(std::move(v));
     }
@@ -598,6 +605,28 @@ LiveTppIntegration::Moments LiveV2::Election::tppJointPrior() {
     auto covariance = LiveTppComposition::categoryCovariance(tppCategoryCodes, run.regionCode, false, std::stoi(run.yearCode));
     auto mixtures = tppReferenceMixtures();
     auto result = LiveTppComposition::jointPrior(baseline, covariance, mixtures);
+    // Contests using joint TPP learn their own category contrasts from TPP
+    // observations. Initialise those factors with the same starting estimate
+    // as the booths, before conditioning on any early or postal evidence.
+    std::map<int,double> categoryPriors{{0,0.}};
+    for (size_t c = 0; c < tppCategoryCodes.size(); ++c) {
+        int const code = tppCategoryCodes[c];
+        auto const group = code >= 100
+            ? LiveCategoryReversion::group(LiveData::BoothType::Other,static_cast<LiveData::VoteType>(code-100))
+            : LiveCategoryReversion::group(static_cast<LiveData::BoothType>(code),LiveData::VoteType::Ordinary);
+        categoryPriors[code] = categoryReversionEvidence.prior(group);
+        result.moments.mean[n+c] = categoryPriors.at(code);
+    }
+    for (size_t s = 0; s < seats.size(); ++s) {
+        auto const& prepared = tppCategoryAccounts->at(s);
+        LiveTppIntegration::Vector contrasts;
+        for (int code : prepared.codes) {
+            auto const prior = categoryPriors.find(code);
+            contrasts.push_back(prior == categoryPriors.end() ? 0. : prior->second);
+        }
+        result.moments.mean[tppProjectSeatIndices[s]] +=
+            LiveTppComposition::districtCategoryShift(prepared.account,contrasts);
+    }
     tppCompositionBudgetScale = result.budgetScale;
     auto prior = LiveTppComposition::withPartyTransfer(
         LiveTppComposition::withReportingOrder(std::move(result.moments)));
@@ -1369,6 +1398,10 @@ std::optional<std::vector<double>> LiveV2::Election::integrateTpp(std::vector<do
     auto n = sim.getLiveBaselineReport()->liveBaselineTppMoments.mean.size();
     if (prior.size() != n) throw std::runtime_error("Joint TPP handoff seat mismatch.");
     if (!tppPriorExtension) throw std::logic_error("Missing TPP composition draw preparation.");
+    // Each correlated draw comes from the opening distribution. Give it the
+    // same district category-mix shift used to prepare the observation update.
+    auto const& opening = sim.getLiveBaselineReport()->liveBaselineTppMoments.mean;
+    for (size_t s = 0; s < n; ++s) state[s] += tppPriorExtension->seatMeans[s]-opening[s];
     state = LiveTppComposition::extend(*tppPriorExtension, std::move(state), [&](std::size_t i) {
         return variabilityNormal(0, 1, int(i), 0, CategoryDrawTag);
     });

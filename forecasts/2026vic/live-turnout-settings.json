@@ -5,6 +5,23 @@
   "preparation_samples": 256,
   "count_draws": 8,
   "seed": 20261002,
+  "closed_ordinary_booths": [
+    {
+      "seat": "Mordialloc",
+      "id": 19553,
+      "name": "Keysborough Gardens",
+      "reported_at": {
+        "id": 18556, "name": "Chapel", "share": 0.8,
+        "other_booths": [
+          {"id": 19657, "name": "Keysborough"},
+          {"id": 19626, "name": "Keysborough Park"},
+          {"id": 20076, "name": "Maralinga"}
+        ]
+      },
+      "reason": "Keysborough Gardens Primary School closed for election day due to flooding.",
+      "source": "https://x.com/electionsvic/status/2126468262896746861"
+    }
+  ],
   "voting_statistics": {
     "page": "https://www.vec.vic.gov.au/voting/2026-state-election/voting-statistics",
     "period_start": "2026-11-04",

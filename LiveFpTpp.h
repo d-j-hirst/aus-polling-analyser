@@ -22,6 +22,7 @@ struct District {
 	Category measured; // Observed transfers in each matched or partially matched batch.
 	Shares rateChange; // Party-specific changes in the fraction going to Labor after accounting for the broad movement.
 	double transferOddsMultiplier = 1.; // Election and regional preference evidence. One leaves the draw unchanged.
+	CountedBatch localTransfers; // Matched district donors, and how many preferred Labor.
 	std::optional<LiveSourceSeatTcp::Curve> sourceArea = std::nullopt;
 };
 
@@ -111,6 +112,63 @@ inline double total(Shares const& shares) {
 	double sum = 0;
 	for (auto const& [party,votes] : shares) sum += votes;
 	return sum;
+}
+
+// Learn from actual paired counts, including an earlier pairing retained with
+// its original primaries. A TCP-first booth or a partly counted category still
+// counts towards the result, but cannot reliably tell us which voters supplied
+// its preferences. A 1% tolerance allows small FP rechecks. Put both totals on
+// the TCP denominator before subtracting the finalists' own primary votes.
+inline void recordLocalTransfers(District& district, Shares const& fp, Shares const& tcp) {
+	double const counted = total(tcp), primaries = total(fp);
+	if (tcp.size() != 2 || !tcp.contains(0) || !tcp.contains(1) || counted <= 0 ||
+		primaries <= 0 || std::abs(counted-primaries) > .01*counted) return;
+	double const scale = counted/primaries;
+	double const donors = counted-scale*(votesFor(fp,0)+votesFor(fp,1));
+	double const received = tcp.at(0)-scale*votesFor(fp,0);
+	if (donors <= 0 || received < 0 || received > donors) return;
+	district.localTransfers.first += received;
+	for (auto const& [party,n] : fp)
+		if (party != 0 && party != 1 && n > 0) district.localTransfers.donors[party] += scale*n;
+}
+
+inline double changedOdds(double rate, double multiplier) {
+	if (multiplier == 1.) return rate;
+	return rate*multiplier/(1.-rate+rate*multiplier);
+}
+
+// Each draw already has district starting rates and wider live evidence. Fit
+// only the remaining difference between those rates and the observed transfers
+// for the SAME mix of primary voters. For example, merely counting a very
+// Greens-heavy booth need not change anyone's estimated flow. An aggregate
+// count cannot identify the source of a surprise: shift the parties' odds
+// together. The trial gives 2,000 actual donor ballots half influence on log
+// odds. A single vote at the expected rate keeps unanimous samples finite.
+inline double localOddsMultiplier(CountedBatch const& sample, Shares const& rates) {
+	if (sample.donors.empty()) return 1.;
+	double n = 0., expected = 0., most = 0.;
+	int reference = 0;
+	CountedBatch uncertain;
+	for (auto const& [party,votes] : sample.donors) {
+		auto rate = rates.find(party);
+		if (rate == rates.end()) return 1.;
+		if (rate->second == 1.) uncertain.first -= votes;
+		if (rate->second <= 0. || rate->second >= 1.) continue;
+		uncertain.donors[party] = votes;
+		n += votes;
+		expected += votes*rate->second;
+		if (votes > most) { most = votes; reference = party; }
+	}
+	if (n == 0.) return 1.;
+	uncertain.first += sample.first;
+	uncertain.first = (std::clamp(uncertain.first,0.,n)+expected/n)*n/(n+1.);
+	Shares fitted;
+	std::vector<SourceOdds> work;
+	allocateMeasured(uncertain,rates,fitted,work);
+	double const prior = std::clamp(rates.at(reference),1e-7,1.-1e-7);
+	double const observed = std::clamp(fitted.at(reference)/most,1e-7,1.-1e-7);
+	double const oddsRatio = (observed/(1.-observed))/(prior/(1.-prior));
+	return std::pow(oddsRatio,n/(n+2000.));
 }
 
 // Adjust donor rates together just enough to reproduce the starting TPP.
@@ -238,6 +296,12 @@ inline std::optional<Result> project(District const& district, Shares const& pri
 	auto first = countedTransfers(district.measured,rates,*covered,laborVotes);
 	double measuredDifference = laborVotes, learnedDifference = 0, broadDifference = 0;
 	Result result{priorTpp+movement,rates,{}};
+	Shares outstandingRates;
+	for (auto const& [party,rate] : rates) {
+		double broad = changedOdds(rate,district.transferOddsMultiplier);
+		outstandingRates[party] = std::clamp(broad+votesFor(district.rateChange,party),0.,1.);
+	}
+	double const localOdds = counted < turnout ? localOddsMultiplier(district.localTransfers,outstandingRates) : 1.;
 	for (auto const& [party,n] : population) {
 		double used = covered->at(party), rate = rates.at(party);
 		double outstanding = std::max(0.,n-used);
@@ -245,14 +309,11 @@ inline std::optional<Result> project(District const& district, Shares const& pri
 		// original TPP. Matched counts can change the odds of a minor-party
 		// voter preferring Labor over the Coalition. For example, doubling
 		// equal odds changes a 50% rate to two in three. Apply that evidence
-		// only to voters whose preferences are still unknown, followed by
-		// the party-specific change estimated after the broad movement.
-		double broadRate = rate;
-		if (district.transferOddsMultiplier != 1. && rate > 0. && rate < 1.) {
-			double const laborWeight = rate * district.transferOddsMultiplier;
-			broadRate = laborWeight / (laborWeight + (1. - rate));
-		}
-		double revised = std::clamp(broadRate+votesFor(district.rateChange,party),0.,1.);
+		// only to voters whose preferences are still unknown. The local
+		// comparison uses the broad and party-specific adjustments already
+		// included in outstandingRates, so it adds only the residual change.
+		double broadRate = changedOdds(rate,district.transferOddsMultiplier);
+		double revised = changedOdds(outstandingRates.at(party),localOdds);
 		measuredDifference -= used*rate;
 		broadDifference += outstanding*(broadRate-rate);
 		learnedDifference += outstanding*(revised-rate);

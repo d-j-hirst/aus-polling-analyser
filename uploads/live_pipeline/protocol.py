@@ -110,6 +110,19 @@ class Server:
                 self.connect()
         return response
 
+    def select_official(self, config):
+        """Point the public election page at a run already registered by the publisher."""
+        identity = config['run_id']
+        response = self._post(f'/forecast-api/live/v1/runs/{identity}/official',
+                              json={'election': config['election']}, timeout=15)
+        if response.status_code == 404:
+            raise ValueError('Upload the run reference first and check that the official-selection endpoint is deployed.')
+        if response.status_code == 409:
+            raise ValueError(response.json().get('detail', 'A different live run is already official.'))
+        response.raise_for_status()
+        if response.json() != {'run_id': identity, 'election': config['election'], 'official': True}:
+            raise ValueError('Invalid official run acknowledgement.')
+
     def complete_replay(self, config, publications):
         identity = config['run_id']
         response = self._post(f'/forecast-api/live/v1/runs/{identity}/complete',

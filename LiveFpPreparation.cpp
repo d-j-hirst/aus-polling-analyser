@@ -260,11 +260,155 @@ void LiveV2::Election::prepareFederalDeclarations(Seat const& seat, std::vector<
     }
 }
 
+// Keep accepted FP fixed, then estimate the minor party's remaining postal
+// and early voters separately. Other early votes borrow the home EVC contrast
+// as a working assumption; they do not supply observations for the EVC fit.
+namespace {
+std::optional<LiveMinorCategory::Category> observedCategory(LiveV2::Booth const& booth) {
+    using namespace LiveMinorCategory;
+    using VT = Results2::VoteType;
+    if (booth.voteType==VT::Postal) return Postal;
+    if (booth.voteType==VT::Early || booth.voteType==VT::EvcEarly) return Early;
+    if (booth.voteType!=VT::Ordinary) return {};
+    return booth.boothType==Results2::Booth::Type::Ppvc ? Early : Day;
+}
+
+auto minorPartyCounts(std::vector<LiveV2::Booth> const& booths, size_t seats, int party) {
+    std::vector<LiveMinorCategory::District> counted(seats);
+    for (auto const& booth : booths) {
+        auto category = observedCategory(booth);
+        if (!category || !booth.node.fpVotesCurrent.contains(party)) continue;
+        if (booth.parentSeatId < 0 || size_t(booth.parentSeatId) >= seats) continue;
+        auto& sample = counted.at(booth.parentSeatId)[*category];
+        sample.formal += booth.node.totalFpVotesCurrent();
+        sample.party += booth.node.fpVotesCurrent.at(party);
+    }
+    return counted;
+}
+}
+
+void LiveV2::Election::prepareMinorCategoryTargets() {
+    if (!run.preferenceModel || !run.preferenceModel->isActive()) return;
+    auto const party = run.preferenceModel->liveCategoryFpParty();
+    if (!party) return;
+    using namespace LiveMinorCategory;
+    using VT = Results2::VoteType;
+    auto counted = minorPartyCounts(readBooths(),seats.size(),*party);
+    for (size_t s=0; s<seats.size(); ++s) {
+        auto early = estimate(counted,s,Early), postal = estimate(counted,s,Postal);
+        for (int index : seats[s].booths) {
+            auto& booth = preparationBooths().at(index);
+            auto kind = booth.voteType==VT::OtherEarly ? std::optional<Category>{Early} : observedCategory(booth);
+            if (!kind || *kind==Day) continue;
+            auto share = *kind==Early ? early : postal;
+            if (share) booth.minorCategoryTarget = Target{*party,*share};
+        }
+    }
+}
+
+namespace {
+// Split a district's uncounted FP pool into the shares estimated locally and
+// in other districts. A category with 1,500 ballots counted locally borrows
+// half its remaining estimate. The number and composition of counted votes
+// stay fixed, including when the remaining turnout differs between draws.
+LiveMinorCategory::RemainingSpread districtBorrowedSpread(int party, size_t district,
+    LiveV2::Seat const& seat, std::vector<LiveV2::Booth> const& booths,
+    std::vector<LiveMinorCategory::District> const& counted, double originalSd) {
+    using namespace LiveMinorCategory;
+    RemainingSpread rule;
+    rule.party = party;
+    std::array<double,3> borrowedBallots{}, borrowedPartyVotes{};
+    double total = 0., partyTotal = 0.;
+    for (int index : seat.booths) {
+        auto const& booth = booths.at(index);
+        auto const& account = booth.node;
+        double const remaining = account.totalFpVotesProjected()-account.totalFpVotesCurrent();
+        if (remaining <= 0.) continue;
+        total += remaining;
+        double const reported = account.fpVotesCurrent.contains(party) ? account.fpVotesCurrent.at(party) : 0.;
+        partyTotal += std::max(0.,LiveFpIntegration::value(account.fpVotesProjected,party)-reported);
+        if (!booth.minorCategoryTarget) continue;
+        auto category = booth.voteType == Results2::VoteType::Postal ? Postal : Early;
+        auto const& local = counted[district][category];
+        double const borrowedFraction = PriorVotes/(PriorVotes+local.formal);
+        // Recover the peer-only share from the same central estimate that
+        // allocated these ballots, before the local category count was added.
+        double const peerShare = (booth.minorCategoryTarget->share*(PriorVotes+local.formal)-local.party)/PriorVotes;
+        borrowedBallots[category] += remaining*borrowedFraction;
+        borrowedPartyVotes[category] += remaining*borrowedFraction*peerShare;
+    }
+    if (total <= 0.) return rule;
+    double other = total, otherVotes = partyTotal;
+    for (auto category : {Early,Postal}) {
+        if (borrowedBallots[category] <= 0.) continue;
+        double const ratio = spreadRatio(contrasts(counted,district,category),originalSd);
+        if (ratio == 1.) continue;
+        double const peerShare = borrowedPartyVotes[category]/borrowedBallots[category];
+        rule.groups.push_back({borrowedBallots[category]/total,std::clamp(peerShare,0.,1.),ratio});
+        other -= borrowedBallots[category];
+        otherVotes -= borrowedPartyVotes[category];
+    }
+    rule.otherFraction = std::max(0.,other)/total;
+    rule.otherShare = other > 0. ? std::clamp(otherVotes/other,0.,1.) : 0.;
+    return rule;
+}
+}
+
+// The sampler first varies the mix of the district's remaining voters, then
+// independently varies their number. Measure its original composition spread
+// at fixed turnout; only categories actually priced from peer districts can
+// replace a portion of that spread. This same prepared response is used for
+// calibration of FP precision and for the eventual simulated election.
+void LiveV2::Election::prepareBorrowedCategorySpreads() {
+    using namespace LiveMinorCategory;
+    auto const& booths=readBooths();
+    auto first=std::find_if(booths.begin(),booths.end(),[](auto const& b){return b.minorCategoryTarget.has_value();});
+    if (first==booths.end()) return;
+    int const party=first->minorCategoryTarget->party;
+    auto counted = minorPartyCounts(booths,seats.size(),party);
+    std::vector<RemainingSpread> rules(seats.size());
+    std::vector<double> sums(seats.size()), squares(seats.size());
+    std::vector<unsigned> samples(seats.size());
+    auto const kind=LiveData::CountKind::Fp;
+    auto previousSeed=variabilityBaseSeed;
+    auto previousIndex=variabilitySampleIndex;
+    variabilityBaseSeed ^= 0x46ce87187ae72b95ULL;
+    // An independent panel of deterministic draws measures the *existing*
+    // log-odds spread, including the correlations introduced when party
+    // shares are made to sum to 100%. The live feed supplies no such number.
+    for (int sample=0;sample<128;++sample) {
+        variabilitySampleIndex=sample;
+        generateSharedFpVariability();
+        for (size_t s=0;s<seats.size();++s) {
+            auto const& mean=turnout->mean(kind,s);
+            if (seats[s].finalResult || !mean.contains(party) || counted[s][Day].formal<500) continue;
+            auto const& fixed=turnout->counted(kind,s);
+            auto varied=turnout->vary(kind,s,mean,drawSeatFpChanges(int(s)));
+            double pool=0.;
+            for (auto [id,n]:varied) pool+=n-LiveFpIntegration::value(fixed,id);
+            double votes=varied.at(party)-LiveFpIntegration::value(fixed,party);
+            if (votes<=0 || votes>=pool) continue;
+            double odds=std::log(votes/(pool-votes));
+            sums[s]+=odds; squares[s]+=odds*odds; ++samples[s];
+        }
+    }
+    variabilityBaseSeed=previousSeed;
+    variabilitySampleIndex=previousIndex;
+    boothTypeFpIterationVariation.clear();
+    voteTypeFpIterationVariation.clear();
+    for (size_t s=0;s<seats.size();++s) {
+        if (samples[s]<2) continue;
+        double sd=std::sqrt(std::max(0.,(squares[s]-sums[s]*sums[s]/samples[s])/(samples[s]-1)));
+        rules[s] = districtBorrowedSpread(party,s,seats[s],booths,counted,sd);
+    }
+    turnout=turnout->withBorrowedSpreads(std::move(rules));
+}
+
 void LiveV2::Election::applyFpEvidence(int boothIndex) {
     if (!fpEvidence) return; // The initial historical composition is prepared first.
     auto& booth = preparationBooths().at(boothIndex);
     auto const& factors = fpEvidence->at(booth.parentSeatId).factors;
-    if (factors.empty() && !booth.federalDeclaration && booth.historicalSupportTilts.empty()) return;
+    if (factors.empty() && !booth.federalDeclaration && booth.historicalSupportTilts.empty() && !booth.minorCategoryTarget) return;
     auto unit = fpEvidenceUnit(boothIndex,createRandomVariation);
     auto adjusted = LiveFpEvidence::adjusted(unit,factors);
     unit.projected = adjusted;
@@ -285,7 +429,11 @@ void LiveV2::Election::applyFpEvidence(int boothIndex) {
             size_t j = 0;
             for (auto& entry : future) entry.second = votes[j++];
         }
-        if (booth.federalDeclaration || !booth.historicalSupportTilts.empty()) {
+        if (auto& target = booth.minorCategoryTarget; target) {
+            if (!createRandomVariation) target->original = LiveFpEvidence::value(future,target->party)/pool;
+            LiveMinorCategory::apply(future,*target,createRandomVariation);
+        }
+        if (booth.federalDeclaration || !booth.historicalSupportTilts.empty() || booth.minorCategoryTarget) {
             for (auto const& [id, votes] : future) adjusted[id] = LiveFpEvidence::value(unit.counted, id) + votes;
         }
         // Preferences for the same outstanding voters and the turnout scenarios
@@ -501,6 +649,7 @@ void LiveV2::Election::prepareFpIntegration(BlindFpProjections const& blind) {
     // Identify baseline moments and accepted shared movements, measure raw
     // local uncertainty, then freeze the small handoff shared by all scenarios.
     auto information = fpIntegrationCentres();
+    prepareBorrowedCategorySpreads();
     auto moments = measureFpCountMoments();
     for (std::size_t s = 0; s < information.size(); ++s) {
         information[s].count = std::move(moments[s]);
@@ -508,6 +657,58 @@ void LiveV2::Election::prepareFpIntegration(BlindFpProjections const& blind) {
         prepareOrdinaryFpFit(static_cast<int>(s),blind,information[s]);
     }
     fpIntegration = std::make_shared<std::vector<LiveData::FpIntegrationInformation> const>(std::move(information));
+}
+
+namespace {
+// The pooled booth and declaration comparisons use 25 times the change in
+// log odds. A missing comparison supplies no adjustment. The shrinkage for
+// a category with few reported votes has already been applied by LiveV2.
+template<class Categories, class Category>
+double categoryDeviation(Categories const& measured, int party, Category category) {
+    auto const found = measured.find(party);
+    if (found == measured.end()) return 0.;
+    auto const type = found->second.find(category);
+    return type == found->second.end() ? 0. : type->second;
+}
+}
+
+// Physical early centres can have an Ordinary vote label. A declaration
+// category has its own contrast regardless of the venue used to report it.
+double LiveV2::Election::fpCategoryDeviation(Booth const& booth, int party) const {
+    return booth.voteType == Results2::VoteType::Ordinary
+        ? categoryDeviation(boothTypeFpBiases,party,booth.boothType)
+        : categoryDeviation(voteTypeFpBiases,party,booth.voteType);
+}
+
+// Update this individual early or declaration service's remaining vote on
+// its actual ballot, then hand the same candidate groups back to the joint
+// fit. The common inputs and batch blend are also used in booth projections.
+std::vector<double> LiveV2::Election::fittedBatchFp(int index, std::map<int,size_t> const& namedBallot,
+    std::vector<double> const& fitted) const {
+    auto const& booth = readBooths().at(index);
+    LiveNewVotes::Shares futureShares;
+    if (booth.evcDistrictAccount >= 0) {
+        // A named Victorian EVC has its own geography and borrows from the
+        // other centres in its district. That estimate includes its own batch.
+        futureShares = booth.futureFpShares;
+    } else {
+        auto context = LiveNewVotes::ballotContext(newVoteContexts->at(index),namedBallot,fitted);
+        futureShares = composeDeclarationFp(index,context);
+        // Some elections have a separate historically informed declaration
+        // estimate for one party. Preserve its prepared share while allowing
+        // the fit to estimate the composition among the other candidates.
+        if (booth.federalDeclaration)
+            LiveFederalDeclarations::allocate(futureShares,1.,*booth.federalDeclaration,
+                booth.node.fpVotesCurrent,false);
+    }
+    if (booth.minorCategoryTarget)
+        LiveMinorCategory::apply(futureShares,*booth.minorCategoryTarget,false);
+    std::vector<double> grouped(fitted.size());
+    for (auto [id,p] : futureShares) {
+        auto const named = namedBallot.find(id);
+        grouped[named==namedBallot.end() ? grouped.size()-1 : named->second] += p;
+    }
+    return grouped;
 }
 
 void LiveV2::Election::prepareOrdinaryFpFit(int seatIndex, BlindFpProjections const& blind,
@@ -528,7 +729,7 @@ void LiveV2::Election::prepareOrdinaryFpFit(int seatIndex, BlindFpProjections co
     if (future<=0.) return;
     auto const priors = LiveFpIntegration::ordinaryCandidatePriors(information,OthersIndex,run.indPartyIndex);
     std::vector<int> parties;
-    LiveOrdinaryUpdate::Mix prior, odds;
+    LiveOrdinaryUpdate::Mix prior, ordinaryOdds, districtOdds;
     for (auto const& [id,votes] : mean) {
         auto const existing = information.boothComparisons.find(id);
         if (!hasPpvc && (existing==information.boothComparisons.end() || !existing->second.priorCentre)) continue;
@@ -537,7 +738,15 @@ void LiveV2::Election::prepareOrdinaryFpFit(int seatIndex, BlindFpProjections co
         if (priorShare<=0 || priorShare>=1) continue;
         parties.push_back(id);
         prior.push_back(priorShare);
-        odds.push_back(std::exp(LiveFpIntegration::value(information.sharedDeviation,id)/25.));
+        // The regional projection already includes its early and postal voters.
+        // Use that projection to centre the district draw. For individual
+        // venues use election-day movement, then add each venue's own contrast.
+        // Using the all-category movement here would apply part of it twice.
+        auto const& region = ordinaryFpHierarchy->regions.at(seat.parentRegionIndex);
+        double const ordinary = LiveFpIntegration::value(ordinaryFpHierarchy->election.specific,id)
+            + LiveFpIntegration::value(region.specific,id);
+        ordinaryOdds.push_back(std::exp(ordinary/25.));
+        districtOdds.push_back(std::exp(LiveFpIntegration::value(information.sharedDeviation,id)/25.));
     }
     if (parties.empty()) return;
     // Treat candidates without individual opening forecasts together when
@@ -546,7 +755,13 @@ void LiveV2::Election::prepareOrdinaryFpFit(int seatIndex, BlindFpProjections co
     double const residual = 1-LiveOrdinaryUpdate::sum(prior);
     if (residual < -1e-8) return;
     prior.push_back(std::max(0.,residual));
-    odds.push_back(1.);
+    ordinaryOdds.push_back(1.);
+    districtOdds.push_back(1.);
+    std::map<int,size_t> namedBallot;
+    for (size_t j=0; j<parties.size(); ++j) {
+        int const party = parties[j];
+        namedBallot.emplace(party==run.indPartyIndex ? seat.liveIndependentPartyIndex : party,j);
+    }
     std::vector<LiveOrdinaryUpdate::Venue> venues;
     std::vector<int> venueIds;
     double ordinary = 0, ppvc = 0;
@@ -560,6 +775,7 @@ void LiveV2::Election::prepareOrdinaryFpFit(int seatIndex, BlindFpProjections co
         }
         bool const electionDay = booth.boothType==Results2::Booth::Type::Normal && !booth.receivesFpBatches();
         bool completePpvc = standalonePpvc(booth);
+        bool completeBallot = true;
         LiveOrdinaryUpdate::Mix shape,counts;
         for (int party : parties) {
             int const ballot = party==run.indPartyIndex ? seat.liveIndependentPartyIndex : party;
@@ -568,6 +784,7 @@ void LiveV2::Election::prepareOrdinaryFpFit(int seatIndex, BlindFpProjections co
             // no observed candidate allocation for a joint fit at this venue.
             if (n>0 && found==booth.node.fpVotesCurrent.end()) {
                 if (electionDay) return;
+                completeBallot = false;
                 completePpvc = false;
             }
             counts.push_back(found==booth.node.fpVotesCurrent.end() ? 0. : found->second);
@@ -576,7 +793,37 @@ void LiveV2::Election::prepareOrdinaryFpFit(int seatIndex, BlindFpProjections co
         shape.push_back(std::max(0.,1.-LiveOrdinaryUpdate::sum(shape)));
         counts.push_back(std::max(0.,n-LiveOrdinaryUpdate::sum(counts)));
         venues.push_back({std::move(shape),std::move(counts),size,electionDay});
-        venues.back().useDistrictCoalitionSplit = booth.transferredCoalition && booth.transferredCoalition->useLiveDistrictSplit;
+        auto& venue = venues.back();
+        venue.useDistrictCoalitionSplit = booth.transferredCoalition && booth.transferredCoalition->useLiveDistrictSplit;
+        // The same election-wide contrast used by the booth projection
+        // conditions the opening expectation for this venue in the joint fit.
+        for (int party : parties)
+            venue.categoryOdds.push_back(std::exp(fpCategoryDeviation(booth,party)/25.));
+        venue.categoryOdds.push_back(1.);
+
+        // An incremental count describes its own outstanding voters. Ordinary
+        // district movement and the pooled type contrast establish their
+        // background, then the actual batch updates it once.
+        bool const namedCentre = booth.evcDistrictAccount >= 0;
+        if (booth.receivesFpBatches() && (namedCentre || booth.federalDeclaration || (n>0 && completeBallot))) {
+            venue.projectBatch = [this,index,&namedBallot](LiveOrdinaryUpdate::Mix const& fitted) {
+                return fittedBatchFp(index,namedBallot,fitted);
+            };
+        }
+        else if (booth.minorCategoryTarget && namedBallot.contains(booth.minorCategoryTarget->party)) {
+            // The joint district fit and the booth account must price the same
+            // future ballots. Retain the ordinary model's estimates among
+            // the other candidates. Batch projections above already include it.
+            auto const position = namedBallot.at(booth.minorCategoryTarget->party);
+            double const target = booth.minorCategoryTarget->share;
+            venue.projectBatch = [position,target](LiveOrdinaryUpdate::Mix mix) {
+                if (mix[position]>=1.) return mix;
+                double const scale = (1.-target)/(1.-mix[position]);
+                for (double& value : mix) value *= scale;
+                mix[position] = target;
+                return mix;
+            };
+        }
         // An incomplete pre-poll return still contributes its published
         // ballots to the district. It cannot tell us how all candidates
         // shared that centre's vote, so use only other complete venues here.
@@ -588,7 +835,7 @@ void LiveV2::Election::prepareOrdinaryFpFit(int seatIndex, BlindFpProjections co
         // This independent district fit starts from the blind geography.
         // Give its outstanding ballots the same once-only adjustment as the
         // booth account, which separately supplies preference and turnout draws.
-        if (!booth.historicalSupportTilts.empty()) {
+        if (!namedCentre && !booth.historicalSupportTilts.empty()) {
             auto& tilts = venues.back().historicalSupportTilts;
             for (int party : parties)
                 tilts.push_back(LiveFpIntegration::value(booth.historicalSupportTilts,fpEvidenceCandidate(seatIndex,party)));
@@ -607,17 +854,17 @@ void LiveV2::Election::prepareOrdinaryFpFit(int seatIndex, BlindFpProjections co
         if (lib!=parties.end() && nat!=parties.end())
             coalition.emplace(lib-parties.begin(),nat-parties.begin());
     }
-    auto result = LiveOrdinaryUpdate::remaining(venues,prior,odds,&venueShares,&ppvcSample,&ordinarySample,coalition);
+    auto result = LiveOrdinaryUpdate::remaining(venues,prior,ordinaryOdds,&venueShares,&ppvcSample,&ordinarySample,coalition);
     if (!result) return;
     for (size_t i=0; i<venueShares.size(); ++i) {
         if (venueShares[i].empty()) continue;
         for (size_t j=0; j<parties.size(); ++j)
             information.venueFitShares[venueIds[i]][parties[j]] = venueShares[i][j];
     }
-    auto const conditioned = LiveOrdinaryUpdate::conditionedShares(prior,odds);
-    // With only pre-poll evidence the same sample strength updates the
-    // whole ballot and its spread. An uncertain rival should not become
-    // disproportionately unlikely just because the first centre reported.
+    auto const conditioned = LiveOrdinaryUpdate::conditionedShares(prior,districtOdds);
+    // Tightening the district spread still uses the cautious cross-type
+    // sample for all candidates. A first PPVC can revise the estimate for
+    // other PPVCs more strongly without claiming equal precision elsewhere.
     auto setCoverage = [&](LiveData::FpBoothComparison& b) {
         b.ppvcFormal = ppvc;
         double const evidence = ppvcSample+ordinarySample;

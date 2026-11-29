@@ -211,4 +211,73 @@ inline double transferRate(double sampled, double reference, Adjustment const& a
     return LivePartialCount::inverseLogOdds(centre + adjustment.mean() + categoryVariation +
         adjustment.retainedPriorSpread * (draw - centre));
 }
+
+// A central booth estimate keeps direct TCP and both finalists' own
+// primaries fixed. Only the other voters can change sides when evidence
+// from transferred territory changes the expected preference split.
+struct BenchmarkCohort {
+    double votes = 0., first = 0., canGain = 0., canLose = 0.;
+    void add(int party, double ballots, Pair pair, double rate) {
+        votes += ballots;
+        first += ballots*rate;
+        if (party != pair[0] && party != pair[1]) {
+            canGain += ballots*(1-rate);
+            canLose += ballots*rate;
+        }
+    }
+    double adjustedFirst(double fraction) const {
+        return first + fraction*(fraction > 0 ? canGain : canLose);
+    }
+};
+
+struct BoothBenchmark {
+    BenchmarkCohort known, future;
+    double size() const { return known.votes + future.votes; }
+    // Express a geographic correction in ballots as the fraction of
+    // still-transferable preferences it moves in that direction. Applying
+    // that fraction to each donor also defines the earlier rates to use
+    // when the booth later reports a different FP mix. Withhold a local
+    // comparison if the district adjustment cannot be placed here without
+    // moving counted votes or a finalist's primaries.
+    std::optional<double> geographicFraction(double votes) const {
+        double room = votes > 0 ? known.canGain+future.canGain : known.canLose+future.canLose;
+        if (!std::isfinite(votes) || std::abs(votes) > room+1e-7) return {};
+        return room > 0 ? std::clamp(votes/room,-1.,1.) : 0.;
+    }
+};
+
+// The live district forecast specifies how many uncounted FP voters belong
+// to each party and where that party's votes are expected. Express this as
+// a multiplier on each booth's prepared vote total for the party. If a
+// party has no geographic pattern, its voters follow overall future turnout.
+struct BenchmarkFuture {
+    PreferenceModel::Shares byParty, byTurnout;
+    static std::optional<BenchmarkFuture> prepare(PreferenceModel::Shares const& meanShares,
+        LivePartialCount::Counts const& reported, PreferenceModel::Shares const& geography, double finalFp) {
+        BenchmarkFuture result;
+        double const future = std::max(0.,finalFp-LivePartialCount::total(reported));
+        if (future == 0) return result;
+        PreferenceModel::Shares targets;
+        double targetVotes = 0, mapVotes = 0;
+        for (auto const& [party,votes] : geography) mapVotes += votes;
+        if (mapVotes <= 0) return {};
+        for (auto const& [party,share] : meanShares) {
+            double extra = std::max(0.,share*finalFp-LivePartialCount::value(reported,party));
+            targets[party] = extra;
+            targetVotes += extra;
+        }
+        if (targetVotes == 0) {
+            targets = geography;
+            targetVotes = mapVotes;
+        }
+        for (auto const& [party,votes] : targets) {
+            if (votes <= 0) continue;
+            double const voters = future*(votes/targetVotes);
+            auto it = geography.find(party);
+            if (it != geography.end() && it->second > 0) result.byParty[party] = voters/it->second;
+            else result.byTurnout[party] = voters/mapVotes;
+        }
+        return result;
+    }
+};
 }

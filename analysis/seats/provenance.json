@@ -4,7 +4,7 @@
   "folder": ".",
   "description": "Authored seat configuration consumed by the C++ forecast pipeline.",
   "created_at_utc": "2026-07-23T23:22:01Z",
-  "updated_at_utc": "2026-11-26T11:32:45Z",
+  "updated_at_utc": "2026-11-28T16:50:29Z",
   "categories": {
     "forecast_seats": {
       "description": "Election-specific seat configuration used by forecast simulation.",
@@ -14,7 +14,7 @@
         "*-grouped-fp-priors.json"
       ],
       "exclude_patterns": [],
-      "semantic_revision": 67,
+      "semantic_revision": 69,
       "files": {
         "2013fed.txt": {
           "sha256": "d6d75e40d7ece21df752d6edb476d99a7210847b6c1ebbb9be905b6e832cb0cd",
@@ -87,9 +87,9 @@
           "recorded_mtime_utc": "2026-03-25T13:20:59.552516Z"
         },
         "2026vic.txt": {
-          "sha256": "086b7f5e4586a592766663f3105e862db21af7c9e7a436f249d8ecf962c4606b",
-          "size_bytes": 27442,
-          "recorded_mtime_utc": "2026-11-26T11:30:48.513028Z"
+          "sha256": "9dbc13b7dfcf80e44e63c2cd69021bc91e79774a7c31244c0d3f0c296ea7f1f3",
+          "size_bytes": 29136,
+          "recorded_mtime_utc": "2026-11-28T16:49:55.619681Z"
         },
         "2027nsw.txt": {
           "sha256": "9066c05124dc34153f7b56e0d6c2a7238d5a40e3e1edb7965d74778378c4120a",
@@ -1581,9 +1581,51 @@
             "parties": [],
             "stages": []
           }
+        },
+        {
+          "id": "20261127T112146Z-other-forecast-seats-28e63260",
+          "recorded_at_utc": "2026-11-27T11:21:46Z",
+          "change_type": "other",
+          "magnitude": "data-modifying",
+          "affects_outputs": true,
+          "semantic_revision": 68,
+          "provenance_revision": 68,
+          "summary": "Seat odds update",
+          "files": [
+            "2026vic.txt"
+          ],
+          "scope": {
+            "all": false,
+            "elections": [
+              "2026vic"
+            ],
+            "parties": [],
+            "stages": []
+          }
+        },
+        {
+          "id": "20261128T165029Z-coverage_extension-forecast-seats-36cc8959",
+          "recorded_at_utc": "2026-11-28T16:50:29Z",
+          "change_type": "coverage_extension",
+          "magnitude": "data-modifying",
+          "affects_outputs": true,
+          "semantic_revision": 69,
+          "provenance_revision": 69,
+          "summary": "Separate the 88 Victorian Socialists candidates from grouped Others for the live count.",
+          "files": [
+            "2026vic.txt"
+          ],
+          "scope": {
+            "all": false,
+            "elections": [
+              "2026vic"
+            ],
+            "parties": [],
+            "stages": []
+          }
         }
       ],
-      "provenance_revision": 67
+      "provenance_revision": 69
     }
   }
 }

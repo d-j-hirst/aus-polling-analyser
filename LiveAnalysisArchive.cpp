@@ -160,7 +160,7 @@ Precision precisionFor(Precision parent, std::string_view key) {
         || key.find("votes") != std::string_view::npos || key.find("remaining") != std::string_view::npos
         || key.find("total") != std::string_view::npos || key == "model_mean_fp"
         || key == "model_mean_tcp" || key == "model_mean_tpp" || key == "projected_fp"
-        || key == "projected_tcp" || key == "projected_tpp";
+        || key == "projected_tcp" || key == "projected_tpp" || key == "ranked_tcp_benchmarks";
     return parent;
 }
 

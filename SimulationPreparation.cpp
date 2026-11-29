@@ -470,7 +470,7 @@ void SimulationPreparation::prepareForIterations()
 	prepareIndependentLikePreferences();
 	prepareRunningParties();
 	prepareGroupedFpDistricts();
-	preparePreferenceModel();
+	bool const hasRankingSettings = preparePreferenceModel();
 
 	// A live forecast incorporates votes reported so far. The automatic route
 	// obtains historical and current results, prepares turnout information, and
@@ -496,6 +496,18 @@ void SimulationPreparation::prepareForIterations()
 	// is prepared through LivePreparation above.
 	calculateLiveAggregates();
 	prepareAggregationInputs();
+
+	// Live input recovery has now finished populating the Results panel.
+	// Retain a configuration warning there as well as in run feedback, so
+	// unattended operators can inspect it after the forecast finishes.
+	if (!hasRankingSettings && !run.doingBettingOddsCalibrations && !run.doingLiveBaselineSimulation) {
+		auto const& path = inputFile(SimulationInputs::File::PreferenceModel);
+		std::string const warning = "Ranked preferences are unavailable for " + run.getTermCode() +
+			". Using the legacy preference count. Missing settings file: " + path;
+		run.recordWarning(SimulationRun::WarningCategory::MissingRankedPreferenceSettings,0,warning);
+		if (run.isLiveAutomatic()) run.inputIssues.add({"ranked_preferences_unavailable",path,"",
+			"Ranked preference count",warning,"Supply the election's ranking settings to enable this feature.","",0,false,{},{}});
+	}
 
 	// Start counts of government outcomes, seat totals and overall vote shares
 	// at zero. Iterations will accumulate these and completion will turn them
@@ -1280,7 +1292,8 @@ void SimulationPreparation::determineSpecificPartyIndices()
 	// in both hypothetical finals. Optional-preference contests retain their
 	// existing continuing-vote calculation.
 	auto const& model = project.projections().view(sim.settings.baseProjection).getBaseModel(project.models());
-	run.projectBothCoalitionMatchups = run.natPartyIndex >= 0 && model.allPreferencesContinue();
+	run.preferencesMayExhaust = !model.allPreferencesContinue();
+	run.projectBothCoalitionMatchups = run.natPartyIndex >= 0 && !run.preferencesMayExhaust;
 	run.useSeparateCoalitionPreferenceAccounting = run.projectBothCoalitionMatchups &&
 		(run.getTermCode() == "2022vic" || run.getTermCode() == "2026vic");
 }
@@ -2860,7 +2873,7 @@ void SimulationPreparation::prepareGroupedFpDistricts()
 	}
 }
 
-void SimulationPreparation::preparePreferenceModel()
+bool SimulationPreparation::preparePreferenceModel()
 {
 	run.preferenceModel.reset();
 	run.preferenceCountSummaries.clear();
@@ -2875,7 +2888,7 @@ void SimulationPreparation::preparePreferenceModel()
 	// same model that will predict the seat winners.
 	auto const& fileName = inputFile(SimulationInputs::File::PreferenceModel);
 	auto input = run.preparationInputs->open(fileName);
-	if (!input) return;
+	if (!input) return false;
 	// Use the project's own ballot roles. South Australia lists One Nation
 	// as ON. In the 2022 Victorian replay those candidates belong to Others,
 	// while Liberal and National can still meet as separate finalists.
@@ -2954,6 +2967,7 @@ void SimulationPreparation::preparePreferenceModel()
 		if (disableComparison || disableLiveTrial) run.preferenceModel.reset();
 	}
 	if (run.preferenceModel) run.preferenceCountSummaries.resize(districts.size());
+	return true;
 }
 
 void SimulationPreparation::calculateIndEmergenceModifier()

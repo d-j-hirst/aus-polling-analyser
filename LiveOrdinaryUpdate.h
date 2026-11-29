@@ -6,6 +6,7 @@
 // political geography, even when another location is the first to report.
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <numeric>
 #include <optional>
 #include <utility>
@@ -23,12 +24,20 @@ struct Venue {
     // incremental venues retain the separate partial-count update.
     std::optional<double> ppvcWeight{};
     bool useDistrictCoalitionSplit = false;
+    // Measured differences in party odds for this kind of booth and ballot,
+    // relative to ordinary voting in the same districts. An empty vector
+    // means the opening geography and shared swing supply the whole context.
+    Mix categoryOdds{};
+    // Some counts arrive in batches. Their established model can update the
+    // fitted background with evidence for this service's remaining ballots.
+    std::function<Mix(Mix const&)> projectBatch{};
 };
 
 // Weight of the opening district estimate when evidence crosses vote types,
 // in effective ballots. The same scale governs how much a PPVC result can
 // change the expected vote and the uncertainty about voters elsewhere.
 inline constexpr double CautiousPriorBallots = 1000.;
+inline constexpr double SameTypePriorBallots = 250.;
 
 inline double sum(Mix const& mix) { return std::accumulate(mix.begin(),mix.end(),0.); }
 
@@ -140,16 +149,22 @@ inline std::optional<Mix> remaining(std::vector<Venue> const& booths, Mix prior,
     std::vector<bool> fromPpvc{false};
     double effectiveOrdinary = 0, effectivePpvc = 0;
     Mix outstanding(booths.size());
-    std::vector<size_t> ordinaryPending, otherPending;
+    std::vector<size_t> ordinaryPending, ppvcPending, otherPending;
     for (size_t b=0; b<booths.size(); ++b) {
         auto const& booth = booths[b];
         auto balanced = tilted(rows[b],*openingFit);
         if (!(sum(balanced)>0)) return {};
-        rows[b] = conditionedShares(std::move(balanced),sharedOdds);
+        // Compare a reporting centre with the expectation for its own type.
+        // A pre-poll difference already learned across districts must not
+        // re-enter the local fit as an unexpected change at this centre.
+        auto odds = sharedOdds;
+        if (!booth.categoryOdds.empty())
+            for (size_t j=0; j<odds.size(); ++j) odds[j] *= booth.categoryOdds[j];
+        rows[b] = conditionedShares(std::move(balanced),odds);
         double n = sum(booth.votes);
         outstanding[b] = std::max(0.,booth.turnout-n);
         if (outstanding[b]>0)
-            (booth.ordinary ? ordinaryPending : otherPending).push_back(b);
+            (booth.ordinary ? ordinaryPending : booth.ppvcWeight ? ppvcPending : otherPending).push_back(b);
         if ((!booth.ordinary && !booth.ppvcWeight) || n<=0) continue;
         // 500 people at one site contribute 250 effective ballots about
         // other sites. All 500 remain in the actual counted account.
@@ -172,35 +187,37 @@ inline std::optional<Mix> remaining(std::vector<Venue> const& booths, Mix prior,
     if (coalition && !venueShares) venueShares = &temporaryShares;
     if (venueShares) venueShares->assign(booths.size(), {});
 
-    // The same ordinary returns tell us more about other election-day booths
-    // than about early centres, postal voters or other categories. The replay
-    // trial in analysis/reports/booth-fp-update.md used opening estimates
-    // worth 250 and 1,000 ballots respectively. These are calibration choices.
-    // Keep each location's geography and combine its projected *outstanding*
-    // ballots. A partially counted venue contributes only its remaining size.
+    // Fit the local evidence for each destination population. The original
+    // ordinary-booth trial in analysis/reports/booth-fp-update.md supplies
+    // the starting weights. Combine the locations by outstanding turnout;
+    // an incremental service can update its own remaining composition.
     Mix result(prior.size());
-    auto addGroup = [&](std::vector<size_t> const& pending, double priorVotes) {
+    auto addGroup = [&](std::vector<size_t> const& pending, double ordinaryPrior, double ppvcPrior) {
         if (pending.empty()) return true;
-        // A pre-poll centre samples a different voting population. Borrow it
-        // cautiously for both kinds of destination: scale its ballots and
-        // expected composition together to the 1,000-ballot opening strength.
+        // At equal sample sizes, a complete centre says more about voters of
+        // its own kind. Express both samples on the same opening weight.
+        // The 250/1,000 same/cross-type ratio extends the election-day rule
+        // to stand-alone early centres. Their small-centre taper still applies.
         auto fitWeights = weights;
-        fitWeights.front() = priorVotes;
-        double const ppvcScale = priorVotes/CautiousPriorBallots;
+        fitWeights.front() = ordinaryPrior;
+        double const ppvcScale = ordinaryPrior/ppvcPrior;
         for (size_t i=1; i<fitWeights.size(); ++i) if (fromPpvc[i]) fitWeights[i] *= ppvcScale;
         Mix targets = ordinaryVotes;
-        for (size_t j=0; j<prior.size(); ++j) targets[j] += ppvcScale*ppvcVotes[j]+priorVotes*prior[j];
+        for (size_t j=0; j<prior.size(); ++j) targets[j] += ppvcScale*ppvcVotes[j]+ordinaryPrior*prior[j];
         auto shift = fit(evidence,fitWeights,targets);
         if (!shift) return false;
         for (size_t b : pending) {
             auto shares = tilted(rows[b],*shift);
+            if (booths[b].projectBatch) shares = booths[b].projectBatch(shares);
             LiveFpSupportGradient::adjust(shares,booths[b].historicalSupportTilts);
             if (venueShares) venueShares->at(b) = shares;
             for (size_t j=0; j<shares.size(); ++j) result[j] += outstanding[b]*shares[j];
         }
         return true;
     };
-    if (!addGroup(ordinaryPending,250.) || !addGroup(otherPending,CautiousPriorBallots)) return {};
+    if (!addGroup(ordinaryPending,SameTypePriorBallots,CautiousPriorBallots) ||
+        !addGroup(ppvcPending,CautiousPriorBallots,SameTypePriorBallots) ||
+        !addGroup(otherPending,CautiousPriorBallots,CautiousPriorBallots)) return {};
     if (coalition)
         shareDistrictCoalitionSplit(booths,outstanding,coalition->first,coalition->second,result,*venueShares);
     if (ppvcSample) *ppvcSample = effectivePpvc;

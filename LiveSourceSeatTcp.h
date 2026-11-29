@@ -16,6 +16,7 @@ struct Venue {
     std::string source;               // Empty outside comparable transferred territory.
     double previousShare = 0., counted = 0., countedFirst = 0.;
     bool pending = false;
+    int boothIndex = -1;
 };
 
 struct Curve {
@@ -23,13 +24,18 @@ struct Curve {
     // percentage. Interpolation keeps draws continuous and avoids revisiting
     // every venue in every iteration.
     std::array<double,101> points{};
+    // The district calculation adds contributions from the uncounted booths
+    // in transferred territory. Keep those terms for ranked booth reporting,
+    // in the same units (percentage points of the whole district).
+    std::map<int,std::array<double,101>> boothPoints;
     struct Evidence { std::string source; int in, pending; double votes, remaining, swing; };
     std::vector<Evidence> evidence;
-    double change(double percent) const {
+    static double interpolate(std::array<double,101> const& values, double percent) {
         double p = std::clamp(percent,0.,100.);
         int low = std::min(99,int(p));
-        return std::lerp(points[low],points[low+1],p-low);
+        return std::lerp(values[low],values[low+1],p-low);
     }
+    double change(double percent) const { return interpolate(points,percent); }
 };
 
 inline std::optional<Curve> prepare(std::vector<Venue> const& venues) {
@@ -91,7 +97,9 @@ inline std::optional<Curve> prepare(std::vector<Venue> const& venues) {
                 double base = benchmark(*v);
                 // If 70% of the booth already voted FP for the two finalists,
                 // apply the swing correction to at most the other 30%.
-                change += std::clamp(base+movement*(v->upper-v->lower),v->lower,v->upper)-base;
+                double const votes = std::clamp(base+movement*(v->upper-v->lower),v->lower,v->upper)-base;
+                change += votes;
+                if (v->boothIndex >= 0) result.boothPoints[v->boothIndex][p] = 100*votes/size;
             }
         }
         result.points[p] = 100*change/size;

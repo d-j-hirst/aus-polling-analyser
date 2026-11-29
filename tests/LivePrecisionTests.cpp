@@ -2,7 +2,9 @@
 // but keep genuine small updates and enforce received-count constraints.
 #include "../General.h"
 #include "../LiveFpIntegration.h"
+#include "../LiveCategoryReversion.h"
 #include "../LiveFpTpp.h"
+#include "../LivePreferenceLearning.h"
 #include "../LiveOrdinaryUpdate.h"
 #include "../LiveTransferredCoalition.h"
 #include "../LiveNewVotes.h"
@@ -347,6 +349,51 @@ void testSplitOrdinaryUpdate()
     assert(std::abs(venueShares[2][0]-(500.+200.+effective*.4)/(1000.+day+effective))<1e-9);
 }
 
+void testCategorySpecificFpFit()
+{
+    using namespace LiveOrdinaryUpdate;
+    // Two equally large complete returns have opposite results. Only other
+    // venues of their own type should follow either one strongly.
+    std::vector<Venue> places{
+        {{.5,.5},{350,150},500,true}, {{.5,.5},{150,350},500,false,{},1.},
+        {{.5,.5},{0,0},500,true}, {{.5,.5},{0,0},500,false,{},0.},
+        {{.5,.5},{0,0},500,false}, {{.5,.5},{0,0},500,false}};
+    std::vector<Mix> shares;
+    auto predict = [&] { return remaining(places,{.5,.5},{1,1},&shares).value(); };
+    auto result = predict();
+    assert(shares[0].empty() && shares[1].empty());
+    assert(shares[2][0]>.55 && shares[3][0]<.45);
+    assert(std::abs(shares[4][0]-.5)<1e-9 && shares[4]==shares[5]);
+    assert(std::abs(result[0]-.5)<1e-9);
+    // If reporting PPVCs exactly match their measured type expectation,
+    // they supply no further local movement. Postal and absent votes can
+    // also start from quite different measured shifts. Counted ballots have
+    // no outstanding weight. Simulate a partial postal return in that row.
+    places[0].votes={250,250};
+    places[1].votes={300,200};
+    places[1].categoryOdds=places[3].categoryOdds={1.5,1./1.5};
+    places[4].categoryOdds={2.,.5};
+    places[5].categoryOdds={.5,2.};
+    places[4].votes={50,50};
+    places[4].projectBatch=[](Mix const& background) {
+        auto mix=LiveNewVotes::composition({{0,50},{1,50}},{{0,background[0]},{1,background[1]}},
+            500,LiveNewVotes::Category::General);
+        return Mix{mix.at(0),mix.at(1)};
+    };
+    result=predict();
+    assert(std::abs(shares[2][0]-.5)<1e-9 && std::abs(shares[3][0]-.6)<1e-9);
+    assert(shares[4][0]>.5 && shares[4][0]<2./3 && std::abs(shares[5][0]-1./3)<1e-9);
+    assert(std::abs(result[0]-(500*(.5+.6+1./3)+400*shares[4][0])/1900)<1e-9);
+    auto ballot=LiveNewVotes::ballotContext({{5,.4},{6,.1},{8,.5}},{{8,0}},{.7,.3});
+    assert(std::abs(ballot.at(5)-.24)<1e-12 && std::abs(ballot.at(6)-.06)<1e-12);
+    assert(std::abs(ballot.at(8)-.7)<1e-12);
+    // If the named candidate is the entire ballot, an unused residual slot
+    // does not introduce a fictional rival in the category.
+    ballot=LiveNewVotes::ballotContext({{8,1.}},{{8,0}},{.8,.2});
+    assert(ballot.size()==1 && ballot.at(8)==1.);
+    assert(LiveNewVotes::ballotContext(ballot,{{8,0}},{0.,1.})==ballot);
+}
+
 void testTransferredArea()
 {
     using namespace LiveSourceSeatTcp;
@@ -358,6 +405,36 @@ void testTransferredArea()
     // A ten-point swing to Labor, weighted by .8 effective booths against
     // one prior, applies to half the electorate. Already counted votes stay fixed.
     assert(std::abs(curve.change(55)-5*.8/1.8)<1e-9);
+    // The local contribution has the same units as the district curve.
+    // Interpolation between grid points must preserve their sum as well.
+    booths[1].boothIndex = 7;
+    auto twoPending = booths;
+    twoPending.push_back(booths.back());
+    twoPending.back().boothIndex = 8;
+    twoPending.back().size = twoPending.back().upper = 1400;
+    auto const local = prepare(twoPending).value();
+    assert(local.boothPoints.size()==2);
+    for (double p : {45.,54.6,70.,99.9}) {
+        double combined = Curve::interpolate(local.boothPoints.at(7),p)+Curve::interpolate(local.boothPoints.at(8),p);
+        assert(std::abs(combined-local.change(p))<1e-10);
+    }
+    LivePreferenceLearning::BoothBenchmark bench;
+    bench.known.first = 35;
+    bench.known.votes = 80;
+    bench.known.add(0,20,{0,2},1.);
+    bench.known.add(2,40,{0,2},0.);
+    bench.future.add(1,100,{0,2},.4);
+    auto f = bench.geographicFraction(30).value();
+    assert(f==.5 && bench.known.adjustedFirst(f)==55 && bench.future.adjustedFirst(f)==70);
+    assert(bench.future.adjustedFirst(bench.geographicFraction(-40).value())==0);
+    assert(!bench.geographicFraction(61) && !bench.geographicFraction(-41));
+    // Of 100 voters still to report, 50 are projected to vote FP for
+    // each finalist. One party has a booth pattern and the other follows
+    // the remaining turnout. Both allocations must sum to the district.
+    auto future = LivePreferenceLearning::BenchmarkFuture::prepare(
+        {{0,.4},{2,.6}},{{0,30},{2,70}},{{0,20},{1,80}},200).value();
+    assert(future.byParty.at(0)==2.5 && future.byTurnout.at(2)==.5);
+    assert(!LivePreferenceLearning::BenchmarkFuture::prepare({{0,1.}},{},{},100));
     booths[1].lower = 250;
     booths[1].upper = 750;
     assert(std::abs(prepare(booths)->change(55)-.5*curve.change(55))<1e-9);
@@ -439,11 +516,117 @@ void testAnonymousLiveFpAllocation()
     assert(strongParty.at(EmergingPartyIndex) == 12);
 }
 
+void testCategoryReversion() {
+    using namespace LiveCategoryReversion;
+    using B = LiveData::BoothType;
+    using V = LiveData::VoteType;
+    assert(group(B::Normal,V::Ordinary) == Group::ElectionDay);
+    assert(group(B::Ppvc,V::Ordinary) == Group::Early);
+    for (auto v : {V::PrePoll,V::Early,V::EvcEarly}) assert(group(B::Other,v) == Group::Early);
+    assert(group(B::Other,V::Postal) == Group::Postal);
+    assert(group(B::Ppvc,V::Absent) == Group::Other);
+    Evidence evidence;
+    assert(evidence.prior(Group::Early) == 0.);
+    for (auto [ordinary,expected] : {std::pair{.16,-.096}, {2.,-1.}, {.267,-.1602},
+                                     {-.16,.096}, {-2.,1.}, {0.,0.}}) {
+        Evidence projected;
+        projected.addOrdinaryProjection(1000,0,0.,transformedPoints(ordinary));
+        assert(std::abs(projected.baselinePp()-expected)<1e-12);
+    }
+    // Three 100-voter ordinary booths are three points above their opening
+    // estimates. The unreported places inherit the accepted election, region
+    // and district movements. Check the net forecast on the vote-share scale.
+    for (double sign : {-1.,1.}) {
+        Evidence sparse;
+        SwingPool district;
+        double const raw = transformedPoints(sign*3.);
+        for (int b=0; b<3; ++b) {
+            sparse.add(Group::ElectionDay,100,sign*3.);
+            district.add(100,1.,{raw,1.});
+        }
+        district.add(200700,1.,{});
+        SwingPool region, election;
+        region.add(201000,1.,district.result());
+        election.add(201000,1.,region.result());
+        double movement = election.result().localContribution(0.,625.);
+        movement += region.result().localContribution(movement,250.);
+        movement += district.result().localContribution(movement,250.);
+        sparse.addOrdinaryProjection(300,300,0.,raw);
+        sparse.addOrdinaryProjection(200700,0,0.,movement);
+        sparse.add(Group::Early,10000,-sign*5.); // Outside the ordinary evidence.
+        assert(std::abs(sparse.projectedOrdinaryPp()-sign*.10)<.001);
+        assert(std::abs(sparse.baselinePp()+sign*.06)<.001);
+        for (Group type : {Group::Early,Group::Postal}) {
+            double const contrast = estimate(sparse.prior(type),0.,0.);
+            assert(std::abs(detransformVoteShare(movement+contrast)-50.-sign*.04)<.001);
+        }
+        // Pass the inherited swing through the production FP booth fit in
+        // a district whose local FP evidence matches that swing. Give it
+        // unreported ordinary, stand-alone PPVC, postal and absent voters.
+        // Each category should retain the share implied by its own context.
+        using namespace LiveOrdinaryUpdate;
+        Mix const opening{.5,.5}, shared{std::exp(movement/25.),std::exp(-movement/25.)};
+        double const p = detransformVoteShare(movement)*.01;
+        std::vector<Venue> venues{{opening,{100.*p,100.*(1.-p)},100.,true},
+                                  {opening,{0.,0.},100.,true}, {opening,{0.,0.},100.,false},
+                                  {opening,{0.,0.},100.,false}, {opening,{0.,0.},100.,false}};
+        venues[2].ppvcWeight = 1.;
+        venues[2].categoryOdds = venues[3].categoryOdds =
+            {std::exp(sparse.prior(Group::Early)/25.),std::exp(-sparse.prior(Group::Early)/25.)};
+        std::vector<Mix> byVenue;
+        assert(remaining(venues,opening,shared,&byVenue));
+        assert(std::abs(100.*byVenue[1][0]-50.-sign*.10)<.001);
+        for (int b : {2,3}) assert(std::abs(100.*byVenue[b][0]-50.-sign*.04)<.001);
+        assert(std::abs(byVenue[4][0]-p)<1e-9);
+        assert(sparse.prior(Group::Other)==0.);
+        assert(std::abs(sparse.weightedOrdinaryDifference/sparse.ordinaryBallots-sign*3.)<1e-12);
+    }
+    evidence.addOrdinaryProjection(100000,100000,0.,transformedPoints(4.));
+    double const prior = evidence.prior(Group::Early);
+    assert(prior == transformedPoints(-1.) && evidence.prior(Group::Postal) == prior);
+    evidence.add(Group::Early,500000,8.);
+    assert(evidence.prior(Group::Other) == 0. && evidence.prior(Group::Early) == prior);
+    assert(estimate(prior,0.,0.) == prior);
+    double const tenthWeight = std::pow(20000./9.,1./.9);
+    double const stronger = estimate(prior,transformedPoints(-3.),tenthWeight);
+    assert(std::abs(detransformVoteShare(stronger)-48.8) < .001);
+    assert(estimate(prior,transformedPoints(3.),1e7) > 0.);
+    assert(majorDirection(1,4) == -1 && majorDirection(4,4) == -1 && majorDirection(2,4) == 0);
+    evidence.addOrdinaryProjection(100000,100000,0.,transformedPoints(-12.));
+    assert(evidence.baselinePp() == 1.);
+
+    Evidence geography;
+    geography.addOrdinaryProjection(900,800,transformVoteShare(30.),0.);
+    geography.addOrdinaryProjection(100,0,transformVoteShare(70.),0.);
+    assert(geography.projectedOrdinaryPp()==0.); // Geography changes; every booth matches its prior.
+
+    // Check the production booth fit at low and zero FP. A completed ordinary
+    // return exactly matches its expectation. Only the outstanding postal
+    // venue has a contrast, so it is also the district's remaining estimate.
+    using namespace LiveOrdinaryUpdate;
+    for (double labor : {0.,.00001,.001,.5,1.}) {
+        Mix const opening{labor,1.-labor};
+        std::vector<Venue> venues{{opening,{1000.*labor,1000.*(1-labor)},1000,true},
+            {opening,{0.,0.},1000,false}};
+        venues.back().categoryOdds = {std::exp(prior/25.),std::exp(-prior/25.)};
+        std::vector<Mix> byVenue;
+        auto projected = remaining(venues,opening,{1.,1.},&byVenue);
+        assert(projected && byVenue[0].empty());
+        double const expected = labor/(labor+(1.-labor)*std::exp(-prior/25.));
+        assert(std::abs(projected->at(0)-expected)<1e-9 && std::abs(byVenue[1][0]-expected)<1e-9);
+        assert(projected->at(0) >= 0. && projected->at(0) <= 1.);
+        if (labor>0.) assert(projected->at(0)>0.);
+    }
+
+}
+
 int main()
 {
+    testCategoryReversion();
     testAnonymousLiveFpAllocation();
     testJointHistoricalSupport();
     testSplitOrdinaryUpdate();
+    testCategorySpecificFpFit();
     testTransferredCoalitionSplit();
     testTransferredArea();
     testProjectedVoteShareEndpoints();

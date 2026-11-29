@@ -1,6 +1,6 @@
 {
   "mode": "active",
-  "schema_version": 1,
+  "schema_version": 2,
   "model_version": "vic2026-preference-comparison-1",
   "sample_uncertainty": true,
   "unknown_liberal_labor_first_probability": 0.5,
@@ -181,95 +181,1880 @@
     }
   },
   "districts": {
-    "Albert Park": {"liberal_advice": "labor_first"},
-    "Ashwood": {"liberal_advice": "labor_first"},
-    "Bass": {"liberal_advice": "labor_first"},
-    "Bayswater": {"liberal_advice": "labor_first"},
-    "Bellarine": {"liberal_advice": "labor_first"},
-    "Benambra": {"liberal_advice": "labor_first"},
-    "Bentleigh": {"liberal_advice": "labor_first"},
-    "Berwick": {"liberal_advice": "labor_first"},
-    "Box Hill": {"liberal_advice": "labor_first"},
-    "Brighton": {"liberal_advice": "labor_first"},
-    "Broadmeadows": {"liberal_advice": "labor_first"},
-    "Brunswick": {"liberal_advice": "open"},
-    "Bulleen": {"liberal_advice": "labor_first"},
-    "Bundoora": {"liberal_advice": "labor_first"},
-    "Carrum": {"liberal_advice": "labor_first"},
-    "Caulfield": {"liberal_advice": "labor_first"},
-    "Clarinda": {"liberal_advice": "labor_first"},
-    "Cranbourne": {"liberal_advice": "labor_first"},
-    "Croydon": {"liberal_advice": "labor_first"},
-    "Dandenong": {"liberal_advice": "labor_first"},
-    "Eildon": {"liberal_advice": "labor_first"},
-    "Eltham": {"liberal_advice": "labor_first"},
-    "Essendon": {"liberal_advice": "labor_first"},
-    "Eureka": {"liberal_advice": "labor_first"},
-    "Evelyn": {"liberal_advice": "labor_first"},
-    "Footscray": {"liberal_advice": "open"},
-    "Frankston": {"liberal_advice": "labor_first"},
-    "Geelong": {"liberal_advice": "labor_first"},
-    "Glen Waverley": {"liberal_advice": "labor_first"},
-    "Greenvale": {"liberal_advice": "labor_first", "liberal_one_nation_last_weight": 0.5},
-    "Hastings": {"liberal_advice": "labor_first"},
-    "Hawthorn": {"liberal_advice": "labor_first"},
-    "Ivanhoe": {"liberal_advice": "labor_first"},
-    "Kalkallo": {"liberal_advice": "labor_first"},
-    "Kew": {"liberal_advice": "labor_first"},
-    "Kororoit": {"liberal_advice": "labor_first"},
-    "Lara": {"liberal_advice": "labor_first"},
-    "Laverton": {"liberal_advice": "labor_first"},
-    "Macedon": {"liberal_advice": "labor_first"},
-    "Malvern": {"liberal_advice": "labor_first"},
-    "Melbourne": {"liberal_advice": "labor_first"},
-    "Melton": {"liberal_advice": "labor_first"},
-    "Mill Park": {"liberal_advice": "labor_first"},
-    "Monbulk": {"liberal_advice": "labor_first"},
-    "Mordialloc": {"liberal_advice": "labor_first"},
-    "Mornington": {"liberal_advice": "labor_first"},
-    "Mulgrave": {"liberal_advice": "labor_first"},
-    "Narracan": {"liberal_advice": "labor_first"},
-    "Narre Warren North": {"liberal_advice": "labor_first"},
-    "Narre Warren South": {"liberal_advice": "labor_first"},
-    "Nepean": {"liberal_advice": "labor_first"},
-    "Niddrie": {"liberal_advice": "labor_first"},
-    "Northcote": {"liberal_advice": "labor_first"},
-    "Oakleigh": {"liberal_advice": "labor_first"},
-    "Pakenham": {"liberal_advice": "labor_first"},
-    "Pascoe Vale": {"liberal_advice": "labor_first"},
-    "Point Cook": {"liberal_advice": "labor_first"},
-    "Polwarth": {"liberal_advice": "labor_first"},
-    "Prahran": {"liberal_advice": "labor_first"},
-    "Preston": {"liberal_advice": "labor_first", "liberal_one_nation_last_weight": 0.5},
-    "Richmond": {"liberal_advice": "labor_first"},
-    "Ringwood": {"liberal_advice": "labor_first"},
-    "Ripon": {"liberal_advice": "labor_first"},
-    "Rowville": {"liberal_advice": "labor_first"},
-    "Sandringham": {"liberal_advice": "labor_first"},
-    "South Barwon": {"liberal_advice": "labor_first"},
-    "South-West Coast": {"liberal_advice": "labor_first"},
-    "St Albans": {"liberal_advice": "labor_first"},
-    "Sunbury": {"liberal_advice": "labor_first"},
-    "Sydenham": {"liberal_advice": "labor_first"},
-    "Tarneit": {"liberal_advice": "labor_first"},
-    "Thomastown": {"liberal_advice": "labor_first"},
-    "Warrandyte": {"liberal_advice": "labor_first"},
-    "Wendouree": {"liberal_advice": "labor_first"},
-    "Werribee": {"liberal_advice": "labor_first"},
-    "Yan Yean": {"liberal_advice": "labor_first"}
+    "Albert Park": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Ashwood": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Bass": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Bayswater": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Bellarine": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Benambra": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Bentleigh": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Berwick": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Box Hill": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Brighton": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Broadmeadows": {
+      "classic_donor_priors": {
+        "VS": 0.8734999999999999
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2022 Broadmeadows exclusion pile; 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2906,
+            "GRN": 4408,
+            "LIB": 2686
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Brunswick": {
+      "classic_donor_priors": {
+        "VS": 0.8054247479579802
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2022 Brunswick exclusion pile; 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2779,
+            "GRN": 6235,
+            "LIB": 986
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "open"
+    },
+    "Bulleen": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Bundoora": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Carrum": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Caulfield": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Clarinda": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Cranbourne": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Croydon": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Dandenong": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Eildon": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Eltham": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Essendon": {
+      "classic_donor_priors": {
+        "VS": 0.8298517985829836
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2275,
+            "GRN": 6631,
+            "LIB": 1094
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Eureka": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Evelyn": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Footscray": {
+      "classic_donor_priors": {
+        "VS": 0.8302692692897636
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2022 Footscray exclusion pile; 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2471,
+            "GRN": 6413,
+            "LIB": 1116
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "open"
+    },
+    "Frankston": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Geelong": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Glen Waverley": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Greenvale": {
+      "classic_donor_priors": {
+        "VS": 0.8734999999999999
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 1333,
+            "GRN": 7795,
+            "LIB": 872
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first",
+      "liberal_one_nation_last_weight": 0.5
+    },
+    "Hastings": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Hawthorn": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Ivanhoe": {
+      "classic_donor_priors": {
+        "VS": 0.81175
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2666,
+            "GRN": 6148,
+            "LIB": 1186
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Kalkallo": {
+      "classic_donor_priors": {
+        "VS": 0.8734999999999999
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 1333,
+            "GRN": 7795,
+            "LIB": 872
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Kew": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Kororoit": {
+      "classic_donor_priors": {
+        "VS": 0.8734999999999999
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 1333,
+            "GRN": 7795,
+            "LIB": 872
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Lara": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Laverton": {
+      "classic_donor_priors": {
+        "VS": 0.8377391867201489
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2105,
+            "GRN": 6841,
+            "LIB": 1054
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Macedon": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Malvern": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Melbourne": {
+      "classic_donor_priors": {
+        "VS": 0.8060188435627031
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2022 Melbourne exclusion pile; 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2841,
+            "GRN": 6068,
+            "LIB": 1091
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Melton": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Mill Park": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Monbulk": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Mordialloc": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Mornington": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Mulgrave": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Narracan": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Narre Warren North": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Narre Warren South": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Nepean": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Niddrie": {
+      "classic_donor_priors": {
+        "VS": 0.8331822156266224
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2204,
+            "GRN": 6720,
+            "LIB": 1076
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Northcote": {
+      "classic_donor_priors": {
+        "VS": 0.807281023758742
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2022 Northcote exclusion pile; 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2671,
+            "GRN": 6247,
+            "LIB": 1082
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Oakleigh": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Pakenham": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Pascoe Vale": {
+      "classic_donor_priors": {
+        "VS": 0.8216300594146493
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2022 Pascoe Vale exclusion pile; 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2622,
+            "GRN": 5757,
+            "LIB": 1621
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Point Cook": {
+      "classic_donor_priors": {
+        "VS": 0.8425747025174507
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2001,
+            "GRN": 6970,
+            "LIB": 1029
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Polwarth": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Prahran": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Preston": {
+      "classic_donor_priors": {
+        "VS": 0.8085008433273583
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2022 Preston exclusion pile; 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2832,
+            "GRN": 5795,
+            "LIB": 1373
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first",
+      "liberal_one_nation_last_weight": 0.5
+    },
+    "Richmond": {
+      "classic_donor_priors": {
+        "VS": 0.8054038986968157
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2022 Richmond exclusion pile; 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2913,
+            "GRN": 5925,
+            "LIB": 1162
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Ringwood": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Ripon": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Rowville": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Sandringham": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "South Barwon": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "South-West Coast": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "St Albans": {
+      "classic_donor_priors": {
+        "VS": 0.8621317772225441
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 1578,
+            "GRN": 7492,
+            "LIB": 930
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Sunbury": {
+      "classic_donor_priors": {
+        "VS": 0.8123152284384639
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2654,
+            "GRN": 6163,
+            "LIB": 1183
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Sydenham": {
+      "classic_donor_priors": {
+        "VS": 0.8734999999999999
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 1333,
+            "GRN": 7795,
+            "LIB": 872
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Tarneit": {
+      "classic_donor_priors": {
+        "VS": 0.8734999999999999
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 1333,
+            "GRN": 7795,
+            "LIB": 872
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Thomastown": {
+      "classic_donor_priors": {
+        "VS": 0.8457003648027438
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 1933,
+            "GRN": 7054,
+            "LIB": 1013
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Warrandyte": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Wendouree": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Werribee": {
+      "classic_donor_priors": {
+        "VS": 0.8323685980844006
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2221,
+            "GRN": 6698,
+            "LIB": 1081
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Yan Yean": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ],
+      "liberal_advice": "labor_first"
+    },
+    "Bendigo East": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ]
+    },
+    "Bendigo West": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ]
+    },
+    "Euroa": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ]
+    },
+    "Gippsland East": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ]
+    },
+    "Gippsland South": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ]
+    },
+    "Lowan": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ]
+    },
+    "Mildura": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ]
+    },
+    "Morwell": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ]
+    },
+    "Murray Plains": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ]
+    },
+    "Ovens Valley": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ]
+    },
+    "Shepparton": {
+      "classic_donor_priors": {
+        "VS": 0.75
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2025 Cooper exclusion (borrowed); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 4000,
+            "GRN": 4500,
+            "LIB": 1500
+          },
+          "weight": 1
+        }
+      ]
+    },
+    "Williamstown": {
+      "classic_donor_priors": {
+        "VS": 0.8256309125269826
+      },
+      "historical_transfers": [
+        {
+          "donor": "VS",
+          "election": "2026vic scenario",
+          "inherited_votes": 0,
+          "original_votes": 10000,
+          "source": "Moderated assumption using 2022 Williamstown exclusion pile (including estimated DLP transfers); 10000 scaling units, not measured ballots.",
+          "transfers": {
+            "ALP": 2839,
+            "GRN": 5743,
+            "LIB": 1418
+          },
+          "weight": 1
+        }
+      ]
+    }
   },
   "sensitivity_tests": {
-    "Brunswick": {"without_classic_tpp_matching": true},
-    "Footscray": {"without_classic_tpp_matching": true},
-    "Melbourne": {"without_classic_tpp_matching": true},
-    "Morwell": {"without_classic_tpp_matching": true},
-    "Mulgrave": {"without_classic_tpp_matching": true},
-    "Narre Warren South": {"without_classic_tpp_matching": true},
-    "Northcote": {"without_classic_tpp_matching": true},
-    "Pakenham": {"without_classic_tpp_matching": true},
-    "Pascoe Vale": {"without_classic_tpp_matching": true},
-    "Prahran": {"without_classic_tpp_matching": true, "labor_to_greens_reduction": 0.10},
-    "Richmond": {"without_classic_tpp_matching": true}
+    "Brunswick": {
+      "without_classic_tpp_matching": true
+    },
+    "Footscray": {
+      "without_classic_tpp_matching": true
+    },
+    "Melbourne": {
+      "without_classic_tpp_matching": true
+    },
+    "Morwell": {
+      "without_classic_tpp_matching": true
+    },
+    "Mulgrave": {
+      "without_classic_tpp_matching": true
+    },
+    "Narre Warren South": {
+      "without_classic_tpp_matching": true
+    },
+    "Northcote": {
+      "without_classic_tpp_matching": true
+    },
+    "Pakenham": {
+      "without_classic_tpp_matching": true
+    },
+    "Pascoe Vale": {
+      "without_classic_tpp_matching": true
+    },
+    "Prahran": {
+      "without_classic_tpp_matching": true,
+      "labor_to_greens_reduction": 0.1
+    },
+    "Richmond": {
+      "without_classic_tpp_matching": true
+    }
   },
   "provenance": {
     "evidence_sha256": "13e5d81e9dc7a1d702bd8744c9d0a9cf0cc49b2831693963f7ce4f007aa5068d",
@@ -277,7 +2062,7 @@
     "uncertainty_parameters_sha256": "0608d23e5ddd83b2889ac1e923e677a84aa528325d3014d8005b818a89aa6739",
     "liberal_one_nation_over_labor_adjustment": {
       "fitted_centre": 0.6643238510088114,
-      "adopted_centre": 0.70,
+      "adopted_centre": 0.7,
       "method": "Swap adjacent Labor and One Nation ranks in the fitted orders, moving the same fraction from each eligible order. This raises One Nation over Labor while preserving Labor versus Greens and One Nation versus Greens.",
       "evidence": "The median of eleven mixed Liberal piles in the 2026 South Australian count was 68.25% to One Nation. The 2026 Secret Harbour early polling centre sent 70.17% of continuing original Liberal ballots to One Nation. The adopted Victorian centre is a modelling choice.",
       "sources": [
@@ -323,5 +2108,13 @@
       "previous_ticket_source": "https://itsitecoreblobvecprd01.blob.core.windows.net/public-files/State/HTVC/e1cfbe1d-5236-4093-bf8a-74436bee8a0f/alp_combined_prahran_southern%20metropolitan%20region.pdf",
       "basis": "Labor's lower-house card leaves preferences open in 2026. Its 2022 card put the Greens third and Liberal fifth. A relative reduction of 10% is a sensitivity assumption. At the fitted centre it takes the share of original Labor ballots preferring the Greens to the Liberals from 82.0% to 73.8%."
     }
-  }
+  },
+  "live_category_fp_party": "VS",
+  "additional_party_flow_reductions": [
+    {
+      "donor": "LIB",
+      "recipient": "VS",
+      "reduction_pp": {"ALP": 13.1, "GRN": 7.4}
+    }
+  ]
 }

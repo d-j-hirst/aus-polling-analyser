@@ -194,7 +194,8 @@ public:
 		StatewidePreferenceReport,
 		// Internal retry evidence; reported in the phase log rather than the
 		// successful forecast's operator-warning list.
-		DiscardedIteration
+		DiscardedIteration,
+		MissingRankedPreferenceSettings
 	};
 
 	// Select the project and configured simulation to use. The two flags identify
@@ -447,6 +448,7 @@ private:
 	// Coalition split and the historical preference estimate are handled separately.
 	bool useSeparateCoalitionPreferenceAccounting = false;
 	bool projectBothCoalitionMatchups = false;
+	bool preferencesMayExhaust = false;
 	std::vector<SeatType> seatTypes;
 	std::vector<float> seatPopulistModifiers;
 	std::vector<float> seatCentristModifiers;

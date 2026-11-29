@@ -86,6 +86,14 @@ def observed(fp, tcp=None, seat='Light'):
 
 
 class AutomationTests(unittest.TestCase):
+    def test_ecq_fractional_source_clocks_keep_the_brisbane_instant(self):
+        for fraction in ('1', '01', '296', '0296', '69653', '696534'):
+            for suffix in ('', '+10:00', 'Z'):
+                with self.subTest(fraction=fraction, suffix=suffix):
+                    actual = comparisons.instant('2024-10-26T19:30:59.' + fraction + suffix, 'Australia/Brisbane')
+                    self.assertEqual(actual, datetime(2024, 10, 26, 19 if suffix == 'Z' else 9, 30, 59,
+                                                      int(fraction.ljust(6, '0')), tzinfo=timezone.utc))
+
     def test_quiet_realignment_quotes_only_a_matching_booth_benchmark(self):
         account = dict(pair=['0', '1'], counted_votes=200, counts={'0':120, '1':80},
                        previous_district_median_first_percent=52)
@@ -231,6 +239,20 @@ class AutomationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Commentary must stay off'):
             check_trial_options(dict(cfg, commentary={'rules_only': True}), ['local'])
 
+    def test_select_official_checks_election_and_run_in_the_server_receipt(self):
+        run = dict(config(), kind='live', visibility='public')
+        client = Server('https://example.test', 'publisher', 'test')
+        receipt = dict(election=run['election'], run_id=run['run_id'], official=True)
+        response = Mock(status_code=200)
+        response.json.return_value = receipt
+        with patch.object(client, '_post', return_value=response) as post:
+            client.select_official(run)
+            post.assert_called_once_with(f"/forecast-api/live/v1/runs/{run['run_id']}/official",
+                                         json={'election': run['election']}, timeout=15)
+            response.json.return_value = dict(receipt, run_id='a-different-run')
+            with self.assertRaisesRegex(ValueError, 'acknowledgement'):
+                client.select_official(run)
+
     def test_official_rules_are_primary_and_all_destinations_receive_the_same_report(self):
         cfg = dict(config(), run_id='2026vic-live', election='2026vic', kind='live', visibility='public',
                    election_date='2026-11-28', timezone='Australia/Melbourne',
@@ -375,9 +397,18 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(publication['report']['possibleBoothErrors'], {'Light': [warning]})
         packet = read(path/'requests.json')['previous']['packet']
         self.assertEqual(packet['possible_booth_errors'], [dict(warning, seat='Light')])
-        rule_text = publication['commentary']['previous']['text']['developments'][0]['text']
-        self.assertIn('reported preference split at Hall looks unusual', rule_text)
-        self.assertIn('**84.2%**', rule_text)
+        developments = publication['commentary']['previous']['text']['developments']
+        self.assertNotIn('looks unusual', str(developments[:-1]))
+        self.assertEqual(developments[-1], {'seats': [], 'text':
+            'Additional notes:\n- In {seat:Light}, the reported preference split at Hall looks unusual. '
+            'The model applies a correction in **84.2%** of simulations.'})
+        supplied = commentary.prepare_packet(packet)
+        reply, _ = fake_response(supplied, 1)
+        ai = commentary.format_points(reply, supplied)
+        self.assertEqual(ai['developments'][-1], developments[-1])
+        prompt = str(commentary.prompt_messages(supplied, enabled()))
+        self.assertNotIn('discrepancy-driven TCP correction', prompt)
+        self.assertNotIn('possible_booth_errors', prompt)
 
     def test_locked_gui_status_retries_without_delaying_forecast_release(self):
         self.origin()
@@ -897,6 +928,15 @@ class AutomationTests(unittest.TestCase):
         packet = comparisons.prompt_packet(after, comparisons.compare(after, before, [], new, old))
         self.assertIn('Counting was updated at Hall.', rule_commentary.write(packet)[0])
 
+    def test_key_changes_limits_local_bullets_in_writer_order(self):
+        seats = [f'In {{seat:District {i}}}, the outlook changed.' for i in range(8)]
+        pair = 'Counting continued in {seat:Light} and {seat:Hammond}.'
+        candidate = 'The chance of {candidate:Light:0} winning increased.'
+        statewide = 'Across the election, {party:0} gained ground.'
+        selected = [*seats, pair, candidate]
+        headlines = [*selected, seats[0], candidate, statewide]
+        self.assertEqual(commentary_format.limit_seat_headlines(headlines), [*selected, statewide])
+
     def test_rule_overflow_headline_names_the_local_count_when_available(self):
         before = comparisons.summary(numerical('earlier', chance=52))
         after = comparisons.summary(numerical('later', chance=52))
@@ -1158,6 +1198,23 @@ class AutomationTests(unittest.TestCase):
         # could repeat ballots already described in the measured TCP.
         del fp['tcp_estimates']
         self.assertNotIn('Across East and North', render())
+        # Wills had a large FP surprise for the two finalists at one
+        # location and an opposing measured TCP elsewhere. A ranked estimate
+        # for the vote type cannot supply a TCP estimate for the FP booth.
+        tcp['rates'] = {'0': [47, -2.6], '2': [53, 2.6]}
+        self.assertNotIn('Across East and North', render())
+        fp['fp_only'] = True
+        text = render()
+        self.assertIn('**56.0%** of **1,200** FP votes', text)
+        self.assertIn('**30.0%**, **2.0 pp** below', text)
+        self.assertIn('**47.0%** of **300** TCP votes', text)
+        self.assertNotIn('Those FP votes point to', text)
+        self.assertNotIn('Despite that local TCP result', text)
+        del fp['fp_only']
+        fp.update(units=1, locations='East')
+        self.assertIn('At East', render())  # Named separately in an older saved packet.
+        fp['locations'] = 'West'
+        self.assertNotIn('**1,200** FP votes', render())
 
     def test_nonclassic_count_reports_stronger_fp_return_and_contrary_measured_tcp(self):
         party, rival, seat = '3', '1', 'District'
@@ -1172,19 +1229,37 @@ class AutomationTests(unittest.TestCase):
                   tcp_estimates={party:(54.9,64.7),rival:(45.1,35.3)})
         tcp = dict(ledger='TCP', first=True, pair=[party,rival], units=1, declaration=False, locations='West',
                    ballots=1232, rates={party:(48.2,-1.6),rival:(51.8,1.6)})
-        def select(first=fp, second=tcp, forecasts=endpoints, **flags):
-            return rule_commentary.mixed_pair_returns(dict(rule_context={}, **flags), row, projection, rival,
+        def select(first=fp, second=tcp, forecasts=endpoints, pairing=projection, **flags):
+            return rule_commentary.mixed_pair_returns(dict(rule_context={}, **flags), row, pairing, rival,
                                                        forecasts, [second,first])
         lead, district, contrary = select()
         self.assertIs(lead,fp)
         self.assertIn('1.0 pp',district)
         self.assertIn('At West',contrary)
         self.assertIn('1.6 pp** below',contrary)
+        # Opposing returns still describe what was counted locally even
+        # when the projected district primary gap or TCP is unchanged.
+        modest_fp = dict(fp, ballots=1984, rates={party:(31.3,1.8), rival:(49.5,-1.2)},
+                         tcp_estimates={party:(45.4,46.8), rival:(54.6,53.2)})
+        small_tcp = dict(tcp, ballots=123, rates={party:(60.2,-4.3), rival:(39.8,4.3)})
+        lead, _, contrary = select(modest_fp, small_tcp, (endpoint(32), endpoint(32.167)))
+        self.assertIs(lead, modest_fp)
+        self.assertIn('the TCP count went the other way', contrary)
+        for primary in (32.03, 32):
+            lead, district, contrary = select(modest_fp, small_tcp, (endpoint(32), endpoint(primary)),
+                                              projection._replace(after=projection.before))
+            self.assertIs(lead, modest_fp)
+            self.assertIn('was little changed', district)
+            self.assertIn('At West', contrary)
+        _, district, _ = select(forecasts=(endpoint(33), endpoint(32)))
+        self.assertIn('towards {candidate:District:1}', district)
+        _, _, static_tcp = select(second=dict(small_tcp, rates={party:(60.2,0), rival:(39.8,0)}))
+        self.assertIn('matching the earlier estimate', static_tcp)
+        self.assertNotIn('went the other way', static_tcp)
         self.assertIsNone(select(dict(fp,first=False)))
-        self.assertIsNone(select(dict(fp,ballots=100)))  # Large share difference on too few ballots.
+        self.assertIsNotNone(select(dict(fp,ballots=100)))
         self.assertIsNone(select(dict(fp,tcp_estimates={})))
         self.assertIsNone(select(second=dict(tcp,pair=['3','0'])))
-        self.assertIsNone(select(forecasts=(endpoint(33),endpoint(32))))
         self.assertIsNone(select(input_revision_changed=True))
 
     def test_tpp_attribution_compares_complete_draw_accounts(self):
@@ -3089,6 +3164,24 @@ class AutomationTests(unittest.TestCase):
         self.assertIn('allocation of **200** FP votes', summary)
         self.assertIn('total stayed at **500 votes**', summary)
 
+    def test_booth_tally_fall_is_in_the_final_notes(self):
+        before = comparisons.summary(numerical('f00000001', chance=75))
+        for chance in (75, 85):
+            after = comparisons.summary(numerical('f00000002', chance=chance))
+            group = comparisons.compare(after, before, [], observed({'a': 200, 'b': 100}),
+                                        observed({'a': 300, 'b': 100}))
+            packet = comparisons.prompt_packet(after, group)
+            packet['possible_booth_errors'] = [dict(seat='Light', booth='Other Hall', confidencePercent=85)]
+            summary, sections, entities = rule_commentary.write(packet)
+            line = 'In {seat:Light}, the reported FP total for Hall fell by **100 votes** to **300**.'
+            self.assertNotIn(line, summary)
+            self.assertTrue(sections[-1]['text'].startswith('Additional notes:\n- '))
+            self.assertIn(line, sections[-1]['text'])
+            self.assertIn('Other Hall', sections[-1]['text'])
+            self.assertIn('{seat:Light}', entities)
+            if chance == 85:
+                self.assertIn('85.0%', summary)
+
     def test_manual_count_is_observed_evidence_without_new_fp_tcp(self):
         before = observed({'a': 100})
         after = deepcopy(before)
@@ -4616,6 +4709,68 @@ class AutomationTests(unittest.TestCase):
         result, booth = check()
         self.assertNotIn('ranked_tcp_groups', result)
         self.assertFalse(booth['available'])
+
+    def test_exported_ranked_booth_tcp_uses_reference_rates_and_same_ballots(self):
+        old, new = (comparisons.summary(numerical(i)) for i in ('earlier','later'))
+        prior = observed({'0': 0, '2': 0, '3': 0}, {'0': 0, '2': 0})
+        hall = prior['booths']['Light/Hall']
+        hall.update(vote_type='Ordinary', booth_type='Normal',
+                    fp_votes_projected={'0': 20, '2': 40, '3': 40}, tcp_votes_projected={'0': 91, '2': 9})
+        prior['optional_preferential'] = False
+        prior['booths']['Light/East'] = dict(hall, name='East', fp_votes_current={'0':20,'2':40,'3':40})
+        prior['ranked_benchmark_rates'] = {'Light': {'Ordinary': {'0/2': {'3': .5}}}}
+        prior['ranked_tcp_benchmarks'] = {
+            'Light/Hall': {'0/2': {'votes':100, 'first':45, 'geographic_fraction':.25}},
+            'Light/East': {'0/2': {'votes':200, 'first':130, 'known_votes':100, 'known_first':40}}}
+        current = deepcopy(prior)
+        current['booths']['Light/Hall']['fp_votes_current'] = {'0':30,'2':30,'3':40}
+        current['booths']['Light/East']['tcp_votes_current'] = {'0':35,'2':65}
+        current['ranked_benchmark_rates']['Light']['Ordinary']['0/2']['3'] = .1
+
+        def events():
+            return {e['record']:e for e in comparisons.compare(new,old,[],current,prior)['evidence']}
+        result = events()
+        # 30 first preferences plus 62.5% of the 40 donors at the earlier
+        # booth-specific rate. The other booth's earlier known FP cohort had
+        # a 40% expectation, even though its whole-place benchmark was 65%.
+        self.assertEqual(result['Light/Hall']['rule_booth_tcp_estimates']['0'], [45.,55.])
+        projected, = [r for r in commentary_format.booth_figures(result['Light/Hall'])
+                      if 'implied by new FP' in r['quantity']]
+        self.assertEqual((projected['value'], projected['expected_share'], projected['magnitude']),
+                         ('55.0%', '45.0%', '10.0 pp'))
+        tcp = result['Light/East']['tcp_against_previous_forecast']
+        self.assertEqual(tcp['expectation_kind'], 'ranked booth TCP')
+        self.assertAlmostEqual(tcp['shares']['0']['difference_pp'], -5)
+        current['booths']['Light/Hall']['tcp_votes_current'] = {'0':48,'2':52}
+        self.assertAlmostEqual(events()['Light/Hall']['tcp_against_previous_forecast']['shares']['0']['difference_pp'], 3)
+        current['booths']['Light/East']['tcp_votes_current'] = {'0':17,'2':30}
+        self.assertFalse(events()['Light/East']['tcp_against_previous_forecast']['available'])
+        # Already published TCP stays out of the comparison for an addition.
+        prior['booths']['Light/East']['tcp_votes_current'] = {'0':12,'2':18}
+        current['booths']['Light/East']['tcp_votes_current'] = {'0':35,'2':65}
+        batch = events()['Light/East']['rule_ranked_tcp_addition']['0']
+        self.assertAlmostEqual(batch[0], 100*23/70)
+        self.assertAlmostEqual(batch[1], 100*28/70)
+        prior['booth_tcp_bounds'] = {'Light/East':[{'0':13,'2':18}]}
+        self.assertFalse(events()['Light/East']['tcp_against_previous_forecast']['available'])
+        self.assertNotIn('rule_ranked_tcp_addition', events()['Light/East'])
+        new['input_revision'] = 'different ballot'
+        self.assertFalse(events()['Light/Hall']['tcp_against_previous_forecast']['available'])
+
+    def test_ranked_benchmarks_read_from_diagnostic_and_kept_out_of_raw_booth_events(self):
+        row = {'0/2': {'votes':100, 'first':55}}
+        rates = {'Ordinary': {'0/2': {'3':.6}}}
+        analysis = {'booths':[{'name':'Hall', 'seat_name':'Light', 'vote_type':'Ordinary',
+                               'booth_type':'Normal', 'ranked_tcp_benchmarks':row}],
+                    'seats':[{'name':'Light','ranked_benchmark_rates':rates}]}
+        with patch.object(comparisons,'diagnostic_path',return_value=Path('snapshot.json')), \
+             patch.object(comparisons,'analysis_path_for_snapshot',return_value=Path('sidecar')), \
+             patch.object(comparisons,'load_json',return_value=analysis):
+            evidence = comparisons.evidence(numerical())
+        key = 'Light/Normal/Ordinary/Hall'
+        self.assertEqual(evidence['ranked_tcp_benchmarks'][key], row)
+        self.assertEqual(evidence['ranked_benchmark_rates']['Light'], rates)
+        self.assertNotIn('ranked_tcp_benchmarks', evidence['booths'][key])
 
     def test_ranked_early_tcp_addition_uses_only_the_new_ballots(self):
         old = comparisons.summary(numerical('earlier', chance=58.15))

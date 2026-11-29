@@ -104,7 +104,9 @@ private:
 	void normaliseSeatFp(int seatIndex, int fixedParty = -10000, double fixedVote = 0.0);
 	void reconcileSeatAndOverallFp();
 	void reconcileLowMajorPrimaries();
-	std::optional<LiveStatewidePreferences::Shares> fittedOpeningFlows(int seatIndex) const;
+	void reconcileLowMajorPrimaries(std::vector<int> const& balancingSeats);
+	std::optional<LiveStatewidePreferences::Shares> fittedOpeningFlows(int seatIndex,
+		double* continuingDonorVotes = nullptr) const;
 	void calculateNewFpVoteTotals(
 		bool finalCheckpoint = false,
 		std::map<int, double> const* preTerminalFp = nullptr,
@@ -213,6 +215,9 @@ private:
 	std::vector<std::vector<std::pair<int, double>>> preferenceSourceRates;
 	std::array<int,3> safeguardSources{};
 	std::vector<std::array<double,3>> preferenceFlowCentres;
+	// Optional preferential voting uses the same accepted district draw for
+	// source exhaustion and for the split of the ballots that continue.
+	std::vector<std::map<int,double>> openingExhaustion;
 	// Local opening rates for the live table where a simulated classic
 	// source count is unavailable. Actual source accounts take precedence.
 	std::vector<LiveStatewidePreferences::Shares> reportOpeningRates;

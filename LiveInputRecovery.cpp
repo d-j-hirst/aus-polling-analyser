@@ -41,6 +41,7 @@ json describe(Issue const& issue) {
         {"invalid_summary","Unreadable district summary"},
         {"early_centre_breakdown","Early-centre breakdown does not reconcile"},
         {"incomplete_tcp","Incomplete booth preference count"},{"preferences_pending","Preferences still reporting"},
+        {"ranked_preferences_unavailable","Ranked preference settings unavailable"},
         {"history_write_failed","Count history could not be saved"}};
     auto label = labels.find(issue.type);
     return {{"type",issue.type},{"label",label == labels.end() ? issue.type : label->second},

@@ -767,6 +767,10 @@ void SimulationRun::reportWarnings(FeedbackFunc feedback) const
 
 			std::string categoryCode;
 			switch (category) {
+			case WarningCategory::MissingRankedPreferenceSettings:
+				// This describes the configuration of the whole run.
+				message += "\n- [RANKED_PREFERENCES_UNAVAILABLE] " + warning.description;
+				continue;
 			case WarningCategory::FpReconciliation:
 				categoryCode = "FP_RECONCILIATION";
 				break;

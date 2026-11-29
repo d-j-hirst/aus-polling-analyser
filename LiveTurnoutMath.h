@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "LiveData.h"
+#include "LiveMinorCategory.h"
 
 // Small, portable operations shared by the live count bridge and its tests.
 // These operations preserve the counted allocation supplied by the caller and
@@ -190,7 +191,8 @@ inline UnitComposition prepareUnitComposition(std::map<int, double> const& proje
 
 inline std::map<int, double> varySampledRemaining(std::map<int, double> const& sampled,
     std::map<int, double> const& mean, std::map<int, double> const& counted,
-    std::map<int, double> const& changes, bool normaliseFpChanges = false) {
+    std::map<int, double> const& changes, bool normaliseFpChanges = false,
+    LiveMinorCategory::RemainingSpread const* borrowed = nullptr) {
     // Reduced preparation measured composition variation at the mean count.
     // Transfer that remaining-voter mix to the sampled count, so a late batch
     // carries composition uncertainty instead of spreading a fixed, tiny
@@ -204,6 +206,7 @@ inline std::map<int, double> varySampledRemaining(std::map<int, double> const& s
     double pool = remaining(total,observed);
     if (pool == 0 || changes.empty()) return sampled;
     auto variedMean = varyRemaining(mean,counted,changes,normaliseFpChanges);
+    if (borrowed) borrowed->adjust(variedMean,mean,counted);
     if (variedMean == mean) return sampled;
     std::vector<std::pair<int,double>> weights;
     double maximum = -INFINITY;
