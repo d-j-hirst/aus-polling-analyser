@@ -32,6 +32,7 @@ std::string suggestRunId(std::filesystem::path const& root, std::string const& e
 struct Capture {
     LiveResultsInput::CurrentFile file;
     std::string hash, deliveredAt, sourceTime;
+    std::string revisesForecastId = {};
 };
 class ArrivalInbox;
 class Session {
@@ -41,11 +42,13 @@ public:
     ~Session();
     // Publish the operator's choices before any forecasting or API requests.
     void saveConfiguration(bool newRun);
-    // Restart checks use content identity, not file modification dates. Explicit
-    // resume after editing inputs may introduce a new documented input revision.
+    // Restart checks use content identity. Changed calculation inputs schedule
+    // the newest accepted count again; a settings change to the watcher itself
+    // still requires explicit resume.
     // A reopened project can collect arrivals before its model/projection is
     // prepared. In that case there is no new calculation revision to record.
     void arm(std::optional<std::string> inputRevision, bool acknowledgeChange, bool monitor = true);
+    void updateRevision(std::string const& revision);
     void setState(std::string const& state, std::string const& message = "");
     // First discover stable files, then parse their source clocks before sorting.
     // Reader parses commission counts only. Recovery and commits remain here.

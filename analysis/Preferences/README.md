@@ -583,6 +583,31 @@ candidate in the fitted rankings beats all the recorded recipients. Those
 constraints can reduce the adjustment. The model uses the record when the
 donor and every recorded recipient are in the projected ballot.
 
+When the ballot has a sole named centrist or left independent, the model
+can borrow evidence about how Greens and Victorian Socialists voters rank
+that candidate. A usable local preference record involving the independent
+takes priority. These defaults are available in any election using the
+ranked model with the relevant parties on the ballot.
+
+For Greens ballots that rank One Nation first among One Nation, the
+independent and the Coalition, with the independent ahead of the Coalition,
+the model moves the independent just ahead of One Nation on three quarters
+of those ballots. Both comparisons with the Coalition are preserved. The
+[2026 Farrer by-election](https://results.aec.gov.au/31633/Website/HouseDivisionPage-31633-118.htm)
+measured 91.8% of Greens first preferences flowing to the independent over
+One Nation. The partial move uses that result as a guide while retaining
+variation across districts and simulations.
+
+For Victorian Socialists ballots, half keep their estimated rankings and
+half place the independent ahead of the highest-ranked Coalition or One
+Nation candidate if the independent would otherwise be lower. Labor or the
+Greens can still be ahead of the independent. This is an inference from the
+party's left-aligned preference patterns, including the
+[2022 Preston distribution](https://www.vec.vic.gov.au/results/state-election-results/2022-state-election-results/results-by-district/preston-district-results/preston-results-distribution),
+where 41.6% of the Victorian Socialists pile went to the independent and
+4.7% to Liberal with Labor and the Greens still in the count. The half-weight
+assumption reflects the limited evidence for a different group of finalists.
+
 In Finniss the 2022 Greens pile transferred 1,102 votes to Lou Nicholson,
 537 to Labor and 164 to Liberal, including 156 ballots inherited from earlier
 exclusions. The replay uses a weight of 0.5 to give that local result some
@@ -712,8 +737,26 @@ sample, with a provisional minimum of ten points. If earlier exclusions in a
 draw leave a different group of three, or if the sample cannot fit within the
 drawn district FP totals, that draw uses the ordinary ranking count.
 
-If no Labor–Coalition TPP votes are available, the model uses this same
-three-way allocation to estimate TPP. Ballots with a major already rank that
+The same count can inform other districts when Labor, the same Coalition
+party and the same named third party reach the final three there. The model
+first estimates how the actual mix of sampled donor ballots would have split
+under the source district's rankings. It averages 128 repeatable ranking draws
+at that district's projected FP and TPP. The difference from the observed split
+is the evidence shared. An independent's local campaign cannot stand in for
+another district's independent.
+
+The original ranking estimate counts as one district. Each comparable count
+can add up to one more, with less weight for a small sample or greater
+uncertainty about how representative it is. Two large, equally informative
+districts therefore supply about two-thirds of the adjustment. The adjustment
+moves the third party up or down on transferred ballots while keeping Labor
+and the Coalition in their original order. Those rankings carry through to the
+final pair. The source district uses its own direct evidence once, and earlier
+exclusion rounds elsewhere continue to use their ordinary rankings.
+
+In the district with the published count, if no Labor–Coalition TPP votes
+are available, the model uses the observed three-way allocation to estimate
+TPP. Ballots with a major already rank that
 major above its opponent. The third candidate's own voters and the ballots
 they inherited can split differently between the majors. An optional
 `tpp_prior` supplies the two expected Labor shares as percentages, for example

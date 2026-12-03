@@ -1210,6 +1210,43 @@ std::string formatWatcherLocalTime(std::string_view instant)
 	return local + " (computer local)";
 }
 
+std::string formatUploadStatus(std::string const& destination, json const& receipt)
+{
+	auto const latest = receipt.find("latest_forecast_id");
+	std::string latestId = latest != receipt.end() && latest->is_string() ? latest->get<std::string>() : "";
+	auto const source = receipt.find("latest_source_time");
+	std::string published = source != receipt.end() && source->is_string()
+		? formatWatcherLocalTime(source->get<std::string>())
+		: (latestId.empty() ? "none" : latestId);
+	std::string status = "\nLatest snapshot on " + destination + " server: " + published;
+	auto const acknowledgement = receipt.find("last_receipt_at");
+	if (acknowledgement != receipt.end() && acknowledgement->is_string())
+		status += "\nLast upload acknowledged by " + destination + " server: " +
+			formatWatcherLocalTime(acknowledgement->get<std::string>());
+
+	// Failed submissions remain pending even when later forecasts succeed.
+	// A held duplicate is final: show it only while it is the newest attempt.
+	// The publisher keeps both kinds of record in the same permanent ledger.
+	auto const forecasts = receipt.find("forecasts");
+	if (forecasts == receipt.end()) return status;
+	std::string newest = latestId == "origin" ? "" : latestId;
+	std::string held;
+	for (auto const& [id, record] : forecasts->items()) {
+		bool const accepted = record.value("accepted", false);
+		if (!accepted && !record.contains("duplicate_of"))
+			return status + "\nUpload pending on " + destination + " for " + id + ": " +
+				record.value("error", std::string("awaiting acknowledgement"));
+		// Numbered forecast IDs sort in publication order. The pre-count
+		// reference has its own ID ("origin") outside that sequence.
+		if (id != "origin" && id > newest) {
+			newest = id;
+			held = accepted ? "" : "\nUpload held on " + destination + " for " + id +
+				": this feed was already uploaded as " + record.at("duplicate_of").get<std::string>() + ".";
+		}
+	}
+	return status + held;
+}
+
 std::string formatCommissionTime(std::string_view source, std::string_view electionZone)
 {
 	if (source.empty()) return "none";

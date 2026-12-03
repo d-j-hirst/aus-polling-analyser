@@ -1386,6 +1386,8 @@ nlohmann::json LiveV2::Election::getDiagnosticSnapshot() const
 					{"nonfinalist_votes",number(evidence.preferenceVotes)},
 					{"flow_log_odds_offset",number(evidence.offset)},
 					{"fp_votes",parties.values(evidence.fp)}};
+				if (evidence.reliability < 1)
+					boothJson["preference_batch"]["fraction_of_learning_weight_retained"] = number(evidence.reliability);
 			}
 			if (booth.hasTcpRevision()) {
 				auto const& basis = *booth.tcpBasis;

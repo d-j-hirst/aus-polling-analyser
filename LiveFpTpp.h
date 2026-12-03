@@ -119,7 +119,7 @@ inline double total(Shares const& shares) {
 // counts towards the result, but cannot reliably tell us which voters supplied
 // its preferences. A 1% tolerance allows small FP rechecks. Put both totals on
 // the TCP denominator before subtracting the finalists' own primary votes.
-inline void recordLocalTransfers(District& district, Shares const& fp, Shares const& tcp) {
+inline void recordLocalTransfers(District& district, Shares const& fp, Shares const& tcp, double reliability = 1.) {
 	double const counted = total(tcp), primaries = total(fp);
 	if (tcp.size() != 2 || !tcp.contains(0) || !tcp.contains(1) || counted <= 0 ||
 		primaries <= 0 || std::abs(counted-primaries) > .01*counted) return;
@@ -127,9 +127,11 @@ inline void recordLocalTransfers(District& district, Shares const& fp, Shares co
 	double const donors = counted-scale*(votesFor(fp,0)+votesFor(fp,1));
 	double const received = tcp.at(0)-scale*votesFor(fp,0);
 	if (donors <= 0 || received < 0 || received > donors) return;
-	district.localTransfers.first += received;
+	// This account trains preferences on the uncounted vote. Give the
+	// candidates' transfers and their source ballots the same reliability.
+	district.localTransfers.first += reliability*received;
 	for (auto const& [party,n] : fp)
-		if (party != 0 && party != 1 && n > 0) district.localTransfers.donors[party] += scale*n;
+		if (party != 0 && party != 1 && n > 0) district.localTransfers.donors[party] += reliability*scale*n;
 }
 
 inline double changedOdds(double rate, double multiplier) {

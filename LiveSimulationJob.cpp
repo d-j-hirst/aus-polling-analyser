@@ -202,6 +202,9 @@ void LiveSimulationJob::writeAutomaticReport(Simulation const& simulation,
         {"model_revision",std::string("build ")+__DATE__+" "+__TIME__},
         {"iterations",simulation.getSettings().numIterations},{"origin",capture == nullptr},{"report",std::move(report)}};
     // Diagnostic paths are local worker inputs, removed from the public package.
+    if (capture && !capture->revisesForecastId.empty()) numerical["revises_forecast_id"] = capture->revisesForecastId;
+    if (capture && capture->file.preferenceEvidenceThrough)
+        numerical["preference_evidence_through"] = *capture->file.preferenceEvidenceThrough;
     if (diagnostic)
         numerical["diagnostic_file"] = LiveResultsInput::pathToUtf8(std::filesystem::absolute(*diagnostic));
     LiveAutomation::publishNumerical(automation->directory(), numerical);
@@ -237,7 +240,7 @@ std::string LiveSimulationJob::automaticInputRevision(Simulation const& simulati
         fingerprintFile(*path);
     }
     // These optional manual live inputs are deliberately outside non-live
-    // calibration identity, but must still be fixed within an unattended run.
+    // calibration identity. Changing them schedules a fresh live forecast.
     auto liveInputs = context->paths().root()/"forecasts"/term/"live-inputs";
     for (auto const* name : {"preference-counts.json","historical-baseline.json"}) fingerprintFile(liveInputs/name);
     for (auto const* name : {"historical-notional-tpp.csv","historical-party-tpp-flows.csv"})
@@ -264,7 +267,15 @@ std::string LiveSimulationJob::automaticInputRevision(Simulation const& simulati
         fingerprintFile(context->paths().root()/"downloads"/(term+"_"+suffix));
     support["preload_location"] = settings.preloadUrl;
     support["previous_results_location"] = settings.previousResultsUrl;
-    support["projection_updated"] = context->projections().view(settings.baseProjection).getLastUpdatedDate().formatIsoUtc();
+    // A live job owns a detached, prepared model. Hash its underlying polling
+    // data once. Reopening the GUI and preparing the same polls again changes
+    // the preparation clock but supplies no new evidence to forecasters.
+    if (preparedModelIdentity.empty()) {
+        std::ostringstream data;
+        context->projections().view(settings.baseProjection).getBaseModel(context->models()).writeForecastInputs(data);
+        preparedModelIdentity = LiveAutomation::digest(data.str());
+    }
+    support["prepared_model_inputs"] = preparedModelIdentity;
     return LiveAutomation::digest(inputs->contentIdentity()+support.dump());
 }
 
@@ -294,8 +305,7 @@ LiveSimulationUpdate LiveSimulationJob::calculateAutomatic() {
             settings.liveOutputFolder = automationSettings.at("run_id");
             simulation.replaceSettings(settings);
         }
-        if (ready && automaticInputRevision(simulation) != automation->revision())
-            throw std::runtime_error("Simulation inputs changed while watching. Pause, review the change, then explicitly Resume.");
+        else if (ready) automation->updateRevision(automaticInputRevision(simulation));
         LiveHistoryScope::Scope history(automation->directory()/"history");
         if (automation->needsOrigin()) {
             requirePreparedForecast();
@@ -355,15 +365,22 @@ LiveSimulationUpdate LiveSimulationJob::calculateAutomatic() {
         if (capture) {
             requirePreparedForecast();
             LivePreparationBridge::validateAutomaticSetup(*context,simulation,capture->file);
-            if (automaticInputRevision(simulation) != automation->revision())
-                throw std::runtime_error("Simulation inputs changed while watching. Pause, review the change, then explicitly Resume.");
+            if (auto revision = automaticInputRevision(simulation); revision != automation->revision()) {
+                automation->updateRevision(revision);
+                output.automationStatus = automation->status();
+                return output;
+            }
             auto id = automation->reserveForecast(*capture);
             recordProgress("Forecasting newest accepted feed: "+LiveSnapshot::formatCommissionTime(
                 capture->sourceTime, automationSettings.value("timezone",std::string())));
             calculateSimulation(ids.front(),capture->file,output);
-            if (automaticInputRevision(simulation) != automation->revision()) {
-                output.simulations.clear(); output.outcomes.clear(); output.seats.reset();
-                throw std::runtime_error("Simulation inputs changed during the calculation. This result was not published; review and explicitly Resume.");
+            if (auto revision = automaticInputRevision(simulation); revision != automation->revision()) {
+                // The inputs may have changed partway through this calculation.
+                // Keep its ID reserved and let the next poll use one consistent set.
+                automation->updateRevision(revision);
+                LiveSimulationUpdate retry;
+                retry.watching = true; retry.automationStatus = automation->status();
+                return retry;
             }
             if (!output.succeeded && !output.simulations.empty() && output.simulations.back().completed)
                 throw std::runtime_error(output.failure); // Calculated but export/storage failed.

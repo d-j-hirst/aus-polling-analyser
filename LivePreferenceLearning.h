@@ -26,8 +26,10 @@ struct Evidence {
     // Each large reporting unit contributes at most one unit of information.
     // Four hundred transfers give half that weight. This first-pass scale
     // allows for variation across locations beyond ballot-counting noise.
-    void add(double offset, double votes) {
-        double influence = votes / (votes + 400.0);
+    // A batch with a possible preference-count error keeps its raw sample
+    // size in the diagnostic, but gets correspondingly less learning weight.
+    void add(double offset, double votes, double reliability = 1) {
+        double influence = reliability * votes / (votes + 400.0);
         weight += influence;
         weightedOffset += influence * offset;
         preferenceVotes += votes;

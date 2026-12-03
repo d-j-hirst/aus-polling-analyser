@@ -621,6 +621,49 @@ void checkGreensPreferencesToMultipleIndependents()
 	assert(close(singleRates.at(Greens), .85));
 }
 
+void checkBorrowedLeftPartyPreferences()
+{
+	constexpr int VictorianSocialists = 8;
+	auto settings = syntheticConfiguration();
+	settings["sample_uncertainty"] = false;
+	auto const ranking = load(settings);
+	assert(ranking);
+	std::array ballot{
+		Source{Labor, .04, 1, 1.4, 1.0}, Source{Liberal, .28, 3, 1.4, .0},
+		Source{Greens, .05, 0, 1.8, .82}, Source{Independent, .31, 2, 1.4, .50},
+		Source{OneNation, .26, 4, 1.2, .25}, Source{VictorianSocialists, .02, 0, 1.8, .75},
+		Source{Others, .04, 2, 1.4, .50}};
+	std::array const three{Independent, Liberal, OneNation};
+	auto const prior = ranking->referenceTransferRates(0, ballot, three, false);
+	auto const revised = ranking->referenceTransferRates(0, ballot, three);
+	double const eligibleGreens = .85 - prior.at(Greens)[0];
+	assert(eligibleGreens > 0.0);
+	assert(close(revised.at(Greens)[0], prior.at(Greens)[0] + .75 * eligibleGreens));
+	assert(close(revised.at(Greens)[1], prior.at(Greens)[1]));
+	assert(close(revised.at(Greens)[2], prior.at(Greens)[2] - .75 * eligibleGreens));
+	for (int recipient : {1, 2}) {
+		assert(close(revised.at(VictorianSocialists)[recipient], .5 * prior.at(VictorianSocialists)[recipient]));
+	}
+	assert(revised.at(Others) == prior.at(Others));
+	for (Pair const pair : {Pair{Labor, Liberal}, Pair{Liberal, OneNation}}) {
+		auto const before = ranking->referencePairRates(0, ballot, pair, false);
+		auto const after = ranking->referencePairRates(0, ballot, pair);
+		assert(close(after.at(Greens), before.at(Greens)));
+		assert(close(after.at(VictorianSocialists), before.at(VictorianSocialists)));
+	}
+
+	// With Nationals alone, outside ballots still use the shared Coalition
+	// slot. VS can favour the independent in an election without One Nation.
+	ballot[1].id = National;
+	ballot[1].primary += ballot[4].primary;
+	ballot[4].primary = 0.0;
+	Pair const pair{Independent, National};
+	auto const before = ranking->referencePairRates(0, ballot, pair, false);
+	auto const after = ranking->referencePairRates(0, ballot, pair);
+	assert(close(after.at(Greens), before.at(Greens)));
+	assert(close(after.at(VictorianSocialists), std::midpoint(1.0, before.at(VictorianSocialists))));
+}
+
 void checkLaborPreferencesToRightIndependent()
 {
 	auto settings = syntheticConfiguration();
@@ -743,7 +786,9 @@ void checkHistoricalFinnissTransfers()
 		Source{OneNation, .203, 4, 1.2, .25}, Source{Greens, .055, 1, 1.8, .82},
 		Source{Independent, .196, 2, 1.4, .55}, Source{Others, .042, 2, 1.4, .5}};
 	std::array const four{Labor, Liberal, Independent, OneNation};
-	auto const before = generic->referenceTransferRates(0, ballot, four).at(Greens);
+	// Compare the observed independent's split with the generic rankings
+	// underlying it. The borrowed preference change applies without the record.
+	auto const before = generic->referenceTransferRates(0, ballot, four, false).at(Greens);
 	auto const after = ranking->referenceTransferRates(0, ballot, four).at(Greens);
 	assert(close(std::accumulate(after.begin(), after.end(), 0.0), 1.0));
 	assert(after[2] > before[2] && after[0] < before[0]);
@@ -1372,6 +1417,40 @@ void checkJointThreeCandidateCount()
 	assert(close(classic.final.firstShare, classic.laborTpp));
 	auto const countedClassic = count(sample, {10000, true});
 	assert(close(countedClassic.final.firstShare, .57));
+}
+
+void checkSharedThreeCandidateEvidence()
+{
+	auto settings = syntheticConfiguration();
+	settings["sample_uncertainty"] = false;
+	auto model = load(settings);
+	std::array const ballot{Source{Labor,.25,1,1.8,1}, Source{Liberal,.33,3,1.4,0},
+		Source{Greens,.28,0,1.8,.85}, Source{Others,.14,2,1.2,.50}};
+	PreparedCountObservation sample{{{Labor,.04},{Liberal,.25},{Greens,.71}},{{Others,1000}},.01,
+		{{Labor,2540},{Liberal,3550},{Greens,3510}},{{Labor,2500},{Liberal,3300},{Greens,2800}},1000,.10};
+	SharedThreeWay shared;
+	for (int district : {0,1}) assert(model->addThreeWayEvidence(shared,district,sample,ballot,.55,true));
+	auto const& shift = shared.at({Labor,Liberal,Greens});
+	assert(shift.weight > 2.9 && shift.weight < 3 && shift.towardsThird[0] > 0.);
+	auto count = [&](SharedThreeWay const* evidence, PreparedCountObservation const* direct) {
+		return model->count(2,ballot,.55,.5,model->drawElection(12),Sensitivity::None,true,true,
+			direct,ThreeCandidateCountContext{12000,true},{},evidence);
+	};
+	auto before = count(nullptr,nullptr), after = count(&shared,nullptr);
+	assert(before.status == Status::Compared && after.status == Status::Compared);
+	assert(after.laborTpp == before.laborTpp && after.classic.maximumError < Tolerance);
+	assert(before.final.candidates != after.final.candidates || !close(before.final.firstShare,after.final.firstShare));
+	double allocated = 0;
+	for (auto const& s : after.finalSources) allocated += s.primary*s.firstRate;
+	assert(close(allocated, after.final.firstShare));
+	SharedThreeWay otherContest{{{Labor, Liberal, National}, shift}};
+	auto unrelated = count(&otherContest,nullptr);
+	assert(unrelated.final.candidates == before.final.candidates && unrelated.final.firstShare == before.final.firstShare);
+	auto local = count(nullptr,&sample), sharedLocal = count(&shared,&sample);
+	assert(local.conditionedOnLiveSample && local.final.candidates == sharedLocal.final.candidates);
+	assert(local.final.firstShare == sharedLocal.final.firstShare);
+	sample.candidateTotals.clear();
+	assert(!model->addThreeWayEvidence(shared,2,sample,ballot,.55,true));
 }
 
 void checkJointThreeCandidateExtraFinalist()
@@ -2343,6 +2422,7 @@ int main()
 	checkNamedIndependentPlacement();
 	checkSecondaryIndependentTransfers();
 	checkGreensPreferencesToMultipleIndependents();
+	checkBorrowedLeftPartyPreferences();
 	checkLaborPreferencesToRightIndependent();
 	checkLaborPreferenceOverlapAtExclusion();
 	checkSouthAustralianBallot();
@@ -2354,6 +2434,7 @@ int main()
 	checkFederalPreferenceModes();
 	checkFederalPreferenceSettings();
 	checkJointThreeCandidateCount();
+	checkSharedThreeCandidateEvidence();
 	checkJointThreeCandidateExtraFinalist();
 	checkJointThreeCandidateCoalitionCount();
 	checkComparisonSummary();

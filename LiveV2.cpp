@@ -1022,6 +1022,10 @@ LiveV2::Election::Election(Results2::Election const& previousElection, Results2:
   aggregate();
   determineSpecificDeviations();
   calculateNationalsProportions();
+  // Test measured flows before these same ballots train the remaining count.
+  // The scenario transfer for counted ballots still runs after turnout varies.
+  prepareFinalResults(previousElection,currentElection);
+  preparePreferenceCorrections(currentElection.liveCountStatus);
   calculateTcpPreferenceFlows();
   prepareReturningIndependentFlows(independentTcpMatches);
   preparePreferenceCohorts(previousElection, currentElection, preferenceHistory);
@@ -1032,8 +1036,6 @@ LiveV2::Election::Election(Results2::Election const& previousElection, Results2:
   measureFpBoothTypeBiases();
   reportLimitedHistoricalPreferenceEvidence(currentElection.sourceTime);
   prepareNewVoteContexts();
-  prepareFinalResults(previousElection,currentElection);
-  preparePreferenceCountObservations(previousElection,currentElection);
   auto blindFp = recomposeVoteCounts();
   prepareFpEvidence(declarations);
   prepareMinorCategoryTargets();
@@ -1044,10 +1046,13 @@ LiveV2::Election::Election(Results2::Election const& previousElection, Results2:
   prepareTppProjectionSensitivities();
   prepareEstimatedTppEvidence();
   calculateLivePreferenceFlowDeviations();
-  preparePreferenceCorrections(currentElection.liveCountStatus);
   prepareVariability();
   prepareTurnoutComposition();
   prepareFpIntegration(blindFp);
+  // Compare manual samples to the district FP and TPP projections after
+  // turnout and local counts have been prepared. TPP integration needs to
+  // know which districts already have a direct, joint three-way account.
+  preparePreferenceCountObservations(previousElection,currentElection);
   prepareTppIntegration();
   prepareCoalitionTcpForecasts(previousElection,currentElection,pairPreferenceHistory,revisedCoalitionFlowHistory);
   try {
@@ -1091,6 +1096,7 @@ void Election::preparePreferenceCountObservations(Results2::Election const& prev
     auto const observations = PreferenceModel::loadCountObservations(input, cutoff, clock);
     if (observations.empty()) return;
     std::map<int, PreferenceModel::PreparedCountObservation> prepared;
+    PreferenceModel::SharedThreeWay shared;
     auto diagnostics = nlohmann::json::array();
     auto const& model = *run.preferenceModel;
     auto const& roles = model.partyRoles();
@@ -1168,12 +1174,29 @@ void Election::preparePreferenceCountObservations(Results2::Election const& prev
       // Between-booth differences and missing vote sources belong in the
       // separate, operator-supplied allowance in preference percentage points.
       count.variance = largestSamplingVariance + observation.additionalSd * observation.additionalSd;
+      // A completed source district can still inform other districts. Each
+      // source contributes only its latest eligible revision at this timestamp.
+      bool sharedSample = false;
+      if (count.candidateTotals.size() == 3) {
+        PreferenceModel::Shares mix;
+        for (auto [id,votes] : seat.node.fpVotesProjected)
+          mix[preferenceModelParty(id,seat)] += votes;
+        double const total = seat.node.totalFpVotesProjected();
+        auto const& tpp = seat.node.tppVotesProjected;
+        double const tppTotal = tpp.contains(roles.labor) && tpp.contains(roles.liberal)
+          ? tpp.at(roles.labor) + tpp.at(roles.liberal) : 0.;
+        if (total > 0 && tppTotal > 0) {
+          auto sources = preferenceSources(mix,seat,total);
+          sharedSample = model.addThreeWayEvidence(shared,district,count,sources,
+            tpp.at(roles.labor)/tppTotal,seat.namedIndependentMatches);
+        }
+      }
       if (!seat.finalResult) prepared.emplace(district, std::move(count));
       diagnostics.push_back({{"district", districtName}, {"available_at", observation.availableAt},
         {"sample", observation.sample}, {"source", observation.source},
         {"sampled_preference_ballots", observation.ballots}, {"flow_percent", nlohmann::json::object()},
         {"sampled_first_preferences", observation.firstPreferences}, {"additional_sd_pp", 100 * observation.additionalSd},
-        {"eligible_for_ranking", !seat.finalResult.has_value()}});
+        {"eligible_for_ranking", !seat.finalResult.has_value()}, {"shared_with_other_districts",sharedSample}});
       if (!observation.candidateTotals.empty()) {
         diagnostics.back()["sampled_candidate_totals"] = observation.candidateTotals;
         diagnostics.back()["sampled_finalist_first_preferences"] = observation.candidateFirstPreferences;
@@ -1186,6 +1209,7 @@ void Election::preparePreferenceCountObservations(Results2::Election const& prev
         << (seat.finalResult ? " superseded by the final result\n" : "\n");
     }
     preferenceCountObservations = std::make_shared<decltype(prepared) const>(std::move(prepared));
+    if (!shared.empty()) sharedThreeWay = std::make_shared<decltype(shared) const>(std::move(shared));
     preferenceCountDiagnostic = std::make_shared<nlohmann::json const>(std::move(diagnostics));
   }
   catch (std::exception const& error) {
@@ -1286,6 +1310,7 @@ void Election::preparePreferenceLearning(Results2::Election const& previousElect
     Pair pair;
     LivePartialCount::Counts fp, tcp;
     bool retired;
+    double reliability;
   };
   std::vector<Measurement> measurements;
   std::set<Pair> pairs;
@@ -1301,8 +1326,20 @@ void Election::preparePreferenceLearning(Results2::Election const& previousElect
       Pair pair{tcp.begin()->first,tcp.rbegin()->first};
       if (!model.learnsPair(pair)) continue;
       bool retired = !booth.node.tcpVotesCurrent.contains(pair[0]) || !booth.node.tcpVotesCurrent.contains(pair[1]);
+      double reliability = 1;
+      if (booth.categoryFlowCheck) {
+        // Test the original candidate account before ranking groups some
+        // candidates together. A different historical pair keeps its weight.
+        auto originalParties = [&](auto const& raw) {
+          LivePartialCount::Counts totals;
+          for (auto const& [candidate,votes] : raw)
+            totals[mapPartyId(candidate,false,previousElection,currentElection)] += votes;
+          return totals;
+        };
+        reliability = booth.preferenceReliability(originalParties(cohort.fp),originalParties(cohort.tcp));
+      }
       measurements.push_back({booth.parentSeatId,preferenceCategory(booth),pair,
-        mapCounts(cohort.fp,seat),std::move(tcp),retired});
+        mapCounts(cohort.fp,seat),std::move(tcp),retired,reliability});
       pairs.insert(pair);
     }
   }
@@ -1355,7 +1392,7 @@ void Election::preparePreferenceLearning(Results2::Election const& previousElect
     double const pool = LivePartialCount::total(measurement.fp) -
       LivePartialCount::value(measurement.fp,measurement.pair[0]) -
       LivePartialCount::value(measurement.fp,measurement.pair[1]);
-    evidence[measurement.pair][measurement.district][measurement.category].add(*offset,pool);
+    evidence[measurement.pair][measurement.district][measurement.category].add(*offset,pool,measurement.reliability);
     if (measurement.retired) ++retiredUnits[measurement.pair][measurement.district];
   }
 
@@ -2736,6 +2773,7 @@ void Election::preparePreferenceCohort(Booth& booth, Results2::Election const& p
     if (exact) booth.preferenceEvidence->offset = *exact;
   }
   if (booth.preferenceEvidence) {
+    booth.preferenceEvidence->reliability = booth.preferenceReliability(fp,tcp);
     booth.preferenceEvidence->fpSourceTime = selected->fpTime;
     booth.preferenceEvidence->tcpSourceTime = selected->tcpTime;
   }
@@ -3962,7 +4000,7 @@ void Election::calculateTcpPreferenceFlows() {
         coverageVotes = std::min(totalFpVotes, totalTcpVotes);
       }
 
-      weight *= booth.ppvcTransferWeight;
+      weight *= booth.ppvcTransferWeight * booth.preferenceReliability(fp,booth.node.tcpVotesCurrent);
       totalPartyOnePrefs += weight * std::clamp(boothPartyOnePrefs, 1.0, boothPrefs - 1.0);
       totalPrefs += weight * boothPrefs;
       focusPartyConfidence += weight * coverageVotes;
@@ -3997,7 +4035,8 @@ void Election::prepareReturningIndependentFlows(IndependentTcpMatches const& mat
         counts.fpVotesPrevious, counts.tcpVotesPrevious, pair.previousIndependent, pair.opponent);
       auto const& fp = booth.hasTcpRevision() ? booth.tcpBasis->fp : counts.fpVotesCurrent;
       auto const current = LiveIndependentFlow::exactTransfer(fp, counts.tcpVotesCurrent, pair.independent, pair.opponent);
-      observations.push_back({index, previous, current, counts.totalTcpVotesCurrent() == 0, booth.ppvcTransferWeight});
+      observations.push_back({index, previous, current, counts.totalTcpVotesCurrent() == 0,
+        booth.ppvcTransferWeight * booth.preferenceReliability(fp,counts.tcpVotesCurrent)});
     }
     bool const independentIsFocus = *seat.tcpFocusPartyIndex == pair.independent;
     double const pooled = *seat.tcpFocusPartyPrefFlow * .01;

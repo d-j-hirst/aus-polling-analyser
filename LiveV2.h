@@ -177,6 +177,10 @@ public:
   // Prepared once from compatible accepted counts. Main scenarios share this
   // frozen measurement, never retaining source documents or disk history.
   std::optional<LivePartialCount::Evidence> preferenceEvidence;
+  std::optional<LivePreferenceCorrections::CategoryFlowCheck> categoryFlowCheck;
+  double preferenceReliability(LivePartialCount::Counts const& fp, LivePartialCount::Counts const& tcp) const {
+    return categoryFlowCheck ? categoryFlowCheck->reliability(fp,tcp) : 1.;
+  }
   // Prepared preference percentage to the district's TCP focus party for
   // this unreported booth, when the independent and opponent match history.
   std::optional<double> returningIndependentFocusFlow;
@@ -607,6 +611,7 @@ public:
     std::string const& seatName) const override;
   LiveData::FinalSeatResult const* getFinalSeatResult(std::string const& seatName) const override;
   PreferenceModel::PreparedCountObservation const* getPreferenceCountObservation(int district) const override;
+  PreferenceModel::SharedThreeWay const* getSharedThreeWay() const override { return sharedThreeWay.get(); }
 
   // Expose some internals for diagnostics/analysis
   std::optional<LiveData::CountProgress> getCountProgress() const override { return countProgress; }
@@ -1133,6 +1138,7 @@ private:
     LiveInputRecovery::PairPreferenceHistory const& history) const;
   std::shared_ptr<nlohmann::json const> preferenceLearningDiagnostic;
   std::shared_ptr<std::map<int, PreferenceModel::PreparedCountObservation> const> preferenceCountObservations;
+  std::shared_ptr<PreferenceModel::SharedThreeWay const> sharedThreeWay;
   std::shared_ptr<nlohmann::json const> preferenceCountDiagnostic;
   std::optional<LiveData::CountProgress> countProgress;
   bool hasFinalResults = false; // Fast absent-result check in ordinary live iterations.

@@ -8,6 +8,7 @@
 
 #include <array>
 #include <functional>
+#include <iosfwd>
 #include <limits>
 #include <map>
 #include <set>
@@ -172,6 +173,8 @@ public:
 	
 	// Dump generated data to a temporary file for later reuse
 	bool dumpGeneratedData(std::string const& filename) const;
+	// Used to identify the polling inputs behind a live forecast across GUI restarts.
+	void writeForecastInputs(std::ostream& output) const;
 
 	// Cache filenames include the election code; file contents validate the
 	// remaining model identity before they are accepted.
@@ -183,6 +186,7 @@ public:
 		FeedbackFunc feedback = [](std::string) {});
 
 private:
+	void writePreparedData(std::ostream& output, bool includeGeneratedSummaries) const;
 	std::shared_ptr<int const> preparedRevision = std::make_shared<int const>(0);
 
 	enum class InputParameters {

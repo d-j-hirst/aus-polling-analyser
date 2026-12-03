@@ -379,10 +379,23 @@ void LiveV2::Election::prepareFinalResults(Results2::Election const& previousEle
             [&](auto const& row) { return row.second.name == seat.name; });
         if (raw == currentElection.seats.end() || !raw->second.finalResult) continue;
         auto const& source = *raw->second.finalResult;
+        // A certified finalist always has priority for the emerging slot.
+        // Otherwise keep the single qualifying minor party visible at its
+        // actual final FP even where it was excluded before the final pair.
+        std::optional<int> emergingParty;
+        double const formal = total(source.fp);
+        for (auto [candidate,votes] : source.fp) {
+            int const party = mapPartyId(candidate,false,previousElection,currentElection);
+            if (party < project.parties().count() || party >= IndependentPartyIdOffset) continue;
+            if (source.tcp.contains(candidate)) { emergingParty = candidate; break; }
+            if (formal > 0 && 100.*votes >= EmergingPartyThresholdPercent*formal &&
+                (!emergingParty || votes > source.fp.at(*emergingParty))) emergingParty = candidate;
+        }
         auto mapCandidate = [&](int candidate) {
             int party = mapPartyId(candidate,false,previousElection,currentElection);
             if (party == seat.liveIndependentPartyIndex) return run.indPartyIndex;
             if (party >= 0 && party < project.parties().count()) return party;
+            if (candidate == emergingParty) return EmergingPartyIndex;
             if (!source.tcp.contains(candidate)) return OthersIndex;
             return party >= IndependentPartyIdOffset ? EmergingIndIndex : EmergingPartyIndex;
         };

@@ -513,6 +513,16 @@ std::vector<LiveData::FpIntegrationInformation> LiveV2::Election::fpIntegrationC
         // Count ballot identities, including explicit zero returns. The
         // reported vote share is the evidence used later to update this prior.
         auto& inputs = information[s];
+        auto const& seatNode = seats[s].node;
+        double previousTotal = 0.;
+        for (auto [id,votes] : seatNode.fpVotesPrevious) previousTotal += votes;
+        for (auto const& [id,current] : seatNode.fpVotesCurrent) {
+            if (id < project.parties().count() || id == seats[s].liveIndependentPartyIndex) continue;
+            auto past = seatNode.fpVotesPrevious.find(id);
+            inputs.groupedStartingSize[id] = id < IndependentPartyIdOffset && previousTotal > 0 &&
+                past != seatNode.fpVotesPrevious.end() && past->second > 0
+                ? 100. * past->second / previousTotal : 2.;
+        }
         int otherBallotMembers = 0;
         for (auto const& [id, votes] : seats[s].node.fpVotesCurrent) {
             if (id == seats[s].liveIndependentPartyIndex) continue;

@@ -1412,6 +1412,21 @@ def append_count_revision(packet, headlines, notes):
             destination.append(text)
 
 
+def preference_sample_headline(seat, sample):
+    """Date the change to the forecast's use of the evidence, not the count."""
+    if not sample['use_in_simulations_confirmed']:
+        return f'Preference-count figures for {{seat:{seat}}} were added to the forecast inputs.'
+    if 'formal_ballots' not in sample:
+        return f'The forecast now uses preference-count figures for {{seat:{seat}}}.'
+    formal = sample['formal_ballots']
+    earlier = sample.get('previous_formal_ballots')
+    coverage = f'covering **{formal:,} formal ballots**'
+    if earlier is not None and earlier != formal:
+        direction = 'up' if formal > earlier else 'down'
+        coverage += f' ({direction} from **{earlier:,}** in the earlier forecast)'
+    return f'The forecast now uses the three-candidate-preferred count in {{seat:{seat}}}, {coverage}.'
+
+
 def preference_sample_point(packet, seat, matchup=None):
     """Put the measured transfers beside the largest change in a sampled
     candidate’s chance of qualifying. Either finalist can still change.
@@ -2017,7 +2032,7 @@ def district_story(packet, row, endpoints, concise=False, review_flags=None):
         if follow_up:
             explanation = 'as more votes were counted for the revised TCP pairing'
         elif packet.get('reported_preference_samples', {}).get(seat, {}).get('use_in_simulations_confirmed'):
-            explanation = 'after a preference sample was reported'
+            explanation = 'after the forecast incorporated preference-count figures'
         elif close_tcp.get('fewer_votes_favour_counted_leader') and count:
             explanation = 'with fewer TCP votes projected to remain'
     headline = district_headline(packet, row, booth=booth if not confidence else None, explanation=explanation)
@@ -2231,13 +2246,57 @@ def abbreviate_counts(text):
                   lambda match: names.get(match[0].lower(), match[0]), text, flags=re.I)
 
 
+def movement_headlines(packet, rows, seats, entities):
+    """Choose one qualifying candidate per eligible district. Order seats by
+    their largest movement, keeping the usual choice of candidate within each."""
+    largest, subjects = {}, {}
+    for row in rows:
+        seat = row['seat']
+        change = abs(row['change_pp'])
+        if (seat not in seats or change < 5 or row.get('identity_changed')
+                or candidate(seat, row['party_id']) not in entities):
+            continue
+        largest[seat] = max(change, largest.get(seat, 0))
+        priority = headline_candidate_priority(row, packet['all_seats'][seat])
+        if seat not in subjects or priority > subjects[seat][0]:
+            subjects[seat] = priority, row
+    ordered = sorted(subjects, key=lambda s: (-largest[s], s))
+    return [{k: subjects[s][1][k] for k in ('seat', 'party_id', 'after', 'change_pp')} for s in ordered[:10]]
+
+
+def add_revision_movements(notice, group, current):
+    """Describe imported evidence and movements when the results feed is unchanged."""
+    seats = current['seats']
+    packet = dict(parties=current['parties'], all_seats={s: v['win_percent'] for s, v in seats.items()},
+                  candidate_identities={s: v['candidates'] for s, v in seats.items()},
+                  seat_holders={s: v.get('holder', {}) for s, v in seats.items()},
+                  reported_preference_samples=group.get('reported_preference_samples', {}))
+    entities = display.entities(packet)
+    rows = movement_headlines(packet, group['win_changes'], seats, entities)
+    samples = sorted(packet['reported_preference_samples'].items())
+    if rows or samples:
+        lines = [notice['text']['summary'],
+                 *(preference_sample_headline(seat, sample) for seat, sample in samples),
+                 *(win_outlook(r, name_seat=True) for r in rows)]
+        sections = [{'seats': [seat], 'text': f'In {{seat:{seat}}}:\n- '+display.preference_sample_detail(packet, seat)}
+                    for seat, _ in samples]
+        summary = '\n- '.join(['Key changes:', *lines])
+        notice['text']['summary'] = summary
+        notice['text']['developments'] = sections
+        notice['format'] = 'seat-bullets-v1'
+        used = {*display.TOKEN.findall(summary),
+                *(token for section in sections for token in display.TOKEN.findall(section['text']))}
+        notice['entities'] = {token: entities[token] for token in sorted(used)}
+
+
 def comparison_context(group, packet):
     """Shortlist districts using every candidate's movement. Keep both rivals
     for each selected story and their comparable local counts. This selection
     travels only to the rules writer, independently of the paid evidence budget."""
     full = dict(packet, win_changes=group['win_changes'], close_tcp_counts=group.get('close_tcp_counts', {}))
     overflow = []
-    selected = {r['seat'] for r in district_order(full, display.entities(packet), single_update=True, overflow=overflow)}
+    entities = display.entities(packet)
+    selected = {r['seat'] for r in district_order(full, entities, single_update=True, overflow=overflow)}
     if not selected:
         selected = {r['seat'] for r in group['win_changes'] if .5 <= abs(r['change_pp']) < 1
                     and r['seat'] in packet.get('observed_count_changes_by_seat', {})}
@@ -2271,6 +2330,11 @@ def comparison_context(group, packet):
                                                 (e.get('after') or {}).get('fp_votes_current', {}))}
         context['unchanged_fp'] = sorted(selected - fp_changes)
     context['major_moves'] = rule_evidence.major_district_moves(group['win_changes'])
+    if len(context['large_local_moves']) >= 5 and len(context['major_moves']) <= 5:
+        # The two detailed accounts need booth evidence. The other districts
+        # need only a candidate and outcome from the full numerical comparison.
+        context['local_headline_rows'] = movement_headlines(
+            packet, group['win_changes'], set(context['large_local_moves']), entities)
     # The full list is sorted by absolute win movement. Preserve the largest
     # gain in each of the three leading districts for a one-line overview.
     examples = {}
@@ -2346,6 +2410,16 @@ def write(packet, endpoints=None, rule_context=None, window=None, review_flags=N
         headline, section = district_story(packet, row, endpoints, concise=broad and index > 0, review_flags=review_flags)
         headlines.append(headline)
         sections.append(section)
+    if broad:
+        additional = rule_context.get('local_headline_rows')
+        if additional is None:
+            # Older saved requests retained the detailed candidates and a
+            # separate list of substantial movements outside that shortlist.
+            additional = movement_headlines(
+                packet, [*packet['win_changes'], *rule_context.get('overflow', ())],
+                set(rule_context['large_local_moves']), entities)
+        detailed = {row['seat'] for row in order}
+        headlines.extend(district_headline(packet, row) for row in additional if row['seat'] not in detailed)
     if window == 'previous':
         headlines.extend(district_headline(packet, row) for row in rule_context.get('overflow', ()))
     # A new sample can clarify the exclusion order even if the same person
@@ -2354,7 +2428,7 @@ def write(packet, endpoints=None, rule_context=None, window=None, review_flags=N
     covered = {seat for section in sections for seat in section['seats']}
     for seat in sorted(packet.get('reported_preference_samples', {}).keys() - covered):
         point = preference_sample_point(packet, seat)
-        headlines.append(f'In {{seat:{seat}}}, a preference sample was reported.')
+        headlines.append(preference_sample_headline(seat, packet['reported_preference_samples'][seat]))
         if not overview:
             sections.append({'seats': [seat], 'text': f'In {{seat:{seat}}}:\n- '+point})
     count_notes = []

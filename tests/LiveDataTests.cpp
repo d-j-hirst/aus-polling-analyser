@@ -444,6 +444,7 @@ void testHistoricalIndependentEligibility()
 
 void testEmergingIndependentPreferenceAndReportingGroups()
 {
+    using IndependentCandidacy::classifyFpForReport;
     using IndependentCandidacy::hasKnownEmergingCandidate;
     using IndependentCandidacy::mergeSmallEmergingFpIntoOthers;
 
@@ -463,7 +464,7 @@ void testEmergingIndependentPreferenceAndReportingGroups()
     auto const candidateShares = primaryShares;
     LiveFpIntegration::MomentAccumulator baselineMoments;
     baselineMoments.add(candidateShares);
-    mergeSmallEmergingFpIntoOthers(primaryShares, reportingThreshold);
+    classifyFpForReport(primaryShares, reportingThreshold, std::nullopt);
     assert(primaryShares.at(EmergingIndIndex) == 0);
     assert(primaryShares.at(OthersIndex) == 13);
     assert(primaryShares.at(namedIndependent) == 5);
@@ -497,6 +498,18 @@ void testEmergingIndependentPreferenceAndReportingGroups()
     auto const original = noEmerging;
     mergeSmallEmergingFpIntoOthers(noEmerging, reportingThreshold);
     assert(noEmerging == original);
+
+    // Two live draws for the same counted candidate use different slots.
+    // The district report must give IND the same primary share in both draws.
+    for (double share : {2.32, 9.0}) {
+        std::map<int, double> regularSlot{{namedIndependent, share}, {OthersIndex, 1.68}};
+        std::map<int, double> emergingSlot{{EmergingIndIndex, share}, {OthersIndex, 1.68}};
+        classifyFpForReport(regularSlot, reportingThreshold, std::nullopt);
+        classifyFpForReport(emergingSlot, reportingThreshold, namedIndependent);
+        assert(emergingSlot == regularSlot);
+        assert(regularSlot.at(namedIndependent) == share);
+        assert(regularSlot.at(OthersIndex) == 1.68);
+    }
 }
 
 void testKnownCoalitionBallot()

@@ -204,6 +204,10 @@ void checkFinnissPreferenceCutoff(Path const& root) {
     // The same clock digits in a manually selected eastern-time filename
     // are still before publication. WA's archive instead uses local time.
     assert(!includesSample({source/"manual.xml","260330115530"}));
+    LiveResultsInput::CurrentFile live{source/"live.xml","260330115530"};
+    live.sourceObservationTime = "2026-03-30T10:59:10";
+    live.preferenceEvidenceThrough = "2026-03-30T01:12:00Z";
+    assert(includesSample(live)); // The separate sample arrived after the commission file.
     auto perth = LiveResultsInput::snapshotPreferenceCutoff(
         LiveResultsInput::CurrentFile{source/"manual.xml","20260330115530"},"wa");
     assert(perth && perth->clockRegion == "wa" && perth->time == "2026-03-30T11:55:30");
@@ -282,9 +286,6 @@ void check(Path const& root) {
     {
         std::cout << "Checking restart and isolation..." << std::endl;
         LiveAutomation::Session resumed(root,settings);
-        bool rejected = false;
-        try { resumed.arm("unexpected-edit",false,false); } catch (std::exception const&) { rejected = true; }
-        assert(rejected);
         resumed.arm("inputs-one",false,false);
         auto next = resumed.ingest(readFeed);
         assert(next && next->sourceTime == "2026-03-21T18:04:30");
@@ -302,6 +303,7 @@ void check(Path const& root) {
 void checkCrashAndProcessingErrors(Path const& root) {
     auto source = root/"inbox"; std::filesystem::create_directories(source);
     auto settings = config(source,"2026sa-crash");
+    settings["kind"] = "live";
     auto directory = root/"live_runs"/"2026sa-crash";
     {
         LiveAutomation::Session session(root,settings);
@@ -318,7 +320,7 @@ void checkCrashAndProcessingErrors(Path const& root) {
         auto capture = session.ingest(readFeed);
         auto id = session.reserveForecast(*capture);
         LiveAutomation::publishNumerical(directory, {{"run_id",settings["run_id"]},{"forecast_id",id},
-            {"source_time",capture->sourceTime},{"source_fingerprint",capture->hash}});
+            {"source_time",capture->sourceTime},{"source_fingerprint",capture->hash},{"input_revision","inputs-one"}});
         // Crash here: the numerical marker is durable, the ledger has not yet
         // acknowledged success. Restart must keep this immutable identity.
     }
@@ -333,9 +335,26 @@ void checkCrashAndProcessingErrors(Path const& root) {
     assert(restarted.revision() == "inputs-one" && restarted.status().at("revisions").size() == 1);
     restarted.setState("paused");
     restarted.arm("inputs-two",true,false);
-    assert(!restarted.ingest(readFeed));
     assert(restarted.status().at("next_forecast") == 2 && restarted.revision() == "inputs-two");
     assert(restarted.status().at("revisions").size() == 2);
+    auto revised = restarted.ingest(readFeed).value();
+    assert(revised.revisesForecastId == "f00000001" && revised.file.preferenceEvidenceThrough);
+    auto second = restarted.reserveForecast(revised);
+    assert(second == "f00000002");
+    restarted.setState("paused");
+    restarted.arm("inputs-two",false,false);
+    auto retry = restarted.ingest(readFeed).value();
+    assert(retry.file.preferenceEvidenceThrough == revised.file.preferenceEvidenceThrough);
+    assert(restarted.reserveForecast(retry) == second);
+    LiveAutomation::publishNumerical(directory, {{"run_id",settings["run_id"]},{"forecast_id",second},
+        {"source_time",revised.sourceTime},{"source_fingerprint",revised.hash},{"input_revision","inputs-two"},
+        {"revises_forecast_id",revised.revisesForecastId}});
+    restarted.setState("paused"); // Power loss after writing the revised handoff, before finishForecast.
+    restarted.arm("inputs-two",false,false);
+    assert(!restarted.ingest(readFeed));
+    restarted.updateRevision("temporary-edit");
+    restarted.updateRevision("inputs-two"); // Reverted before any forecast ran.
+    assert(!restarted.ingest(readFeed));
     // Redelivery under another name and an unchanged observation with a NEW
     // source clock are different cases: only the latter advances counting time.
     restarted.setState("paused");
@@ -353,7 +372,8 @@ void checkCrashAndProcessingErrors(Path const& root) {
     restarted.setState("paused");
     restarted.arm("inputs-three",true,false);
     auto pending = restarted.ingest(readFeed);
-    assert(pending && pending->hash == later->hash && restarted.reserveForecast(*pending) == "f00000002");
+    assert(pending && pending->hash == later->hash && pending->revisesForecastId.empty() &&
+        restarted.reserveForecast(*pending) == "f00000003");
     restarted.finishForecast(*pending,true,"");
     assert(!restarted.ingest(readFeed));
 }
@@ -430,7 +450,7 @@ void checkRestoredCheckpoint(Path const& root) {
         LiveAutomation::Session reopened(root,settings);
         assert(reopened.status().at("state") == "paused");
         reopened.arm("rebuilt-projection",true,false);
-        assert(!reopened.ingest(readFeed));
+        assert(reopened.ingest(readFeed)->revisesForecastId == "f00000001");
         put(inbox/"second.xml","2026-03-21T18:05:00");
         reopened.scanArrivals(); reopened.scanArrivals();
         auto next = reopened.ingest(readFeed).value();

@@ -470,9 +470,15 @@ void testAnonymousLiveFpAllocation()
     // independent share a 20% pool across a projected 1,000 formal votes.
     auto grouped = [](int id) { return id != 0 && id != 3; };
     Shares prior{{OthersIndex,2},{EmergingPartyIndex,12},{EmergingIndIndex,6}};
+    LiveData::FpIntegrationInformation info{};
+    info.evidenceGate = 1.;
+    auto noise = [](int) { return 0.; };
+    auto allocate = [&](Shares& result,bool groupIndependent) {
+        LiveFpIntegration::restoreAnonymousFpShares(result,prior,account,groupIndependent,grouped,info,.2,0.,noise);
+    };
     auto split = [&]() {
         Shares result{{0,74},{3,6},{OthersIndex,20}};
-        LiveFpIntegration::restoreAnonymousFpShares(result,prior,account,true,grouped);
+        allocate(result,true);
         assert(std::abs(result.at(OthersIndex) + result.at(EmergingPartyIndex)
             + result.at(EmergingIndIndex) - 20.) < 1e-10);
         assert(result.at(3) == 6);
@@ -480,40 +486,56 @@ void testAnonymousLiveFpAllocation()
     };
     auto early = split();
     assert(early.at(EmergingPartyIndex) == 12 && early.at(EmergingIndIndex) == 6);
+    // A combined Others return gives no evidence about which registered
+    // party owns those votes, even when the ballot already lists their IDs.
+    info.reportedFormal = 500;
+    info.groupedStartingSize = {{12,2.},{15,2.},{18,2.}};
+    counted = {{0,460},{OthersIndex,40}};
+    assert(split().at(EmergingPartyIndex) == 12);
     counted = {{0,500},{3,60},{12,40},{15,30},{18,20},{secondInd,10}};
-    // 10 percentage points have identities. For those ballots the largest
-    // eligible party has 4 points and the additional independent has one.
-    // The remaining 10 points still use the 60% / 30% pre-count allocation.
+    // A named IND keeps its own ballots, and the anonymous independent
+    // still receives the existing four-point allowance in this partial count.
     auto partial = split();
-    assert(partial.at(EmergingPartyIndex) == 10 && partial.at(EmergingIndIndex) == 4);
-    // A provider reporting 50 of the group's votes without a candidate
-    // breakdown supplies no additional limit on any one ballot line.
+    assert(partial.at(EmergingIndIndex) == 4);
+    // Additional unidentified ballots cannot establish which party qualifies.
     counted[OthersIndex] = 50;
     projected[OthersIndex] = 50;
     projected.at(0) -= 50;
-    assert(split() == partial);
+    assert(split().at(EmergingPartyIndex) <= partial.at(EmergingPartyIndex));
     projected.erase(OthersIndex);
     projected.at(0) += 50;
     counted = projected;
     // The projected group contains 190 identified votes. Use its exact share
     // now the count is complete; the best candidates have 60 and 45 votes.
     Shares complete{{0,75},{3,6},{OthersIndex,19}};
-    LiveFpIntegration::restoreAnonymousFpShares(complete,prior,account,true,grouped);
-    assert(complete.at(EmergingPartyIndex) == 6 && complete.at(EmergingIndIndex) == 4.5);
-    assert(complete.at(OthersIndex) == 8.5);
+    allocate(complete,true);
+    assert(complete.at(EmergingPartyIndex) == 0 && complete.at(EmergingIndIndex) == 4.5);
+    assert(complete.at(OthersIndex) == 14.5);
+    // An incomplete count can rule it out too. Even giving all remaining
+    // grouped ballots to the strongest party would only bring it to 7%.
+    counted.at(18) -= 10;
+    Shares ruledOut{{0,75},{3,6},{OthersIndex,19}};
+    LiveFpIntegration::restoreAnonymousFpShares(ruledOut,prior,account,true,grouped,info,.2,1.,noise);
+    assert(ruledOut.at(EmergingPartyIndex) == 0);
+    counted = projected;
     // In other seats the emerging IND slot carries the identified principal
     // independent. The separate six points must survive splitting Others.
     Shares proxy{{0,75},{EmergingIndIndex,6},{OthersIndex,19}};
-    LiveFpIntegration::restoreAnonymousFpShares(proxy,prior,account,false,grouped);
-    assert(proxy.at(EmergingIndIndex) == 6 && proxy.at(OthersIndex) == 13);
+    allocate(proxy,false);
+    assert(proxy.at(EmergingIndIndex) == 6 && proxy.at(OthersIndex) == 19);
     // A genuine strong party can still support a large share even after all
     // ballots have been counted. Here it actually received 12% on one line.
     projected.at(12) += 60;
     projected.at(0) -= 60;
     counted = projected;
     Shares strongParty{{0,69},{3,6},{OthersIndex,25}};
-    LiveFpIntegration::restoreAnonymousFpShares(strongParty,prior,account,true,grouped);
+    allocate(strongParty,true);
     assert(strongParty.at(EmergingPartyIndex) == 12);
+    // A party can also break out when the pre-election draw gave it zero.
+    prior = {{OthersIndex,25}};
+    strongParty = {{0,69},{3,6},{OthersIndex,25}};
+    allocate(strongParty,true);
+    assert(strongParty.at(EmergingPartyIndex) == 12 && strongParty.at(OthersIndex) == 13);
 }
 
 void testCategoryReversion() {

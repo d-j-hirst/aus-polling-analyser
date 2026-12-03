@@ -167,6 +167,9 @@ enum class VariabilityTag : std::uint32_t {
 	// A separate key preserves all existing primary and preference draws.
 	CoalitionIncomingPreferenceSplit = 1001,
 	MajorPrimarySafeguard = 0x736f6674u,
+	EmergingPartyCarrier = 1002,
+	EmergingPartyEvidence = 1003,
+	GroupedCandidateSize = 1004,
 };
 
 bool isMajor(int partyIndex, int natPartyIndex = -100) {
@@ -213,6 +216,7 @@ void SimulationIteration::reset()
 	partyOneNewTppMargin.clear();
 	seatWinner.clear();
 	seatFpVoteShare.clear();
+	countedIndependentInEmergingSlot.clear();
 	seatTcpVoteShare.clear();
 	coalitionScenarios.clear();
 	for (auto& rates : preferenceSourceRates) rates.clear();
@@ -4050,6 +4054,7 @@ void SimulationIteration::incorporateLiveResults()
 	// forecast has already allowed for how representative its samples are.
 	std::vector<std::optional<double>> classicMargins(project.seats().count());
 	if (run.isLiveAutomatic()) classicTppContributions.resize(classicMargins.size());
+	countedIndependentInEmergingSlot.resize(classicMargins.size());
 	bool needsSeparateTpp = false;
 	for (int s = 0; s < project.seats().count(); ++s) {
 		auto account = run.isLiveAutomatic() ? liveElection->classicPreferenceAccount(s) : nullptr;
@@ -4409,6 +4414,14 @@ void SimulationIteration::integrateLiveFpAccount(int seatIndex,
 		return id >= 0 && id < project.parties().count() ? id : OthersIndex;
 	};
 	auto account = LiveTurnoutMath::partitionAccount(raw,countGroup);
+	if (principal == EmergingIndIndex) {
+		// Use the accepted count to identify the candidate for reporting,
+		// including in draws that revise some of the counted ballots.
+		auto const& seatName = run.seatLookup.seat(seatIndex).name;
+		auto const accepted = run.liveElection->getSeatVoteCountAccount(seatName, LiveData::CountKind::Fp);
+		countedIndependentInEmergingSlot[seatIndex] =
+			accepted && getAt(*accepted->counted, run.indPartyIndex, 0.0) > 0.0;
+	}
 	std::map<int,double> prior;
 	for (auto const& [id,p] : shares) if (id != CoalitionPartnerIndex) prior[priorGroup(id)] += p;
 	auto integrated = LiveFpIntegration::integrate(account,prior,information,priorGroup,countGroup);
@@ -4428,7 +4441,10 @@ void SimulationIteration::integrateLiveFpAccount(int seatIndex,
 	// lines can support an anonymous contender in this draw.
 	LiveFpIntegration::restoreAnonymousFpShares(integrated, shares, raw,
 		priorGroup(EmergingIndIndex) == OthersIndex,
-		[&](int id) { return id != run.indPartyIndex && countGroup(id) == OthersIndex; });
+		[&](int id) { return id != run.indPartyIndex && countGroup(id) == OthersIndex; }, information,
+		variabilityUniform(0.,1.,seatIndex,0,uint32_t(VariabilityTag::EmergingPartyCarrier)),
+		variabilityUniform(0.,1.,seatIndex,0,uint32_t(VariabilityTag::EmergingPartyEvidence)),
+		[&](int id) { return variabilityNormal(0.,1.,seatIndex,id,uint32_t(VariabilityTag::GroupedCandidateSize)); });
 	shares = std::move(integrated);
 }
 
@@ -4503,7 +4519,8 @@ void SimulationIteration::determineSeatFinalResult(int seatIndex)
 	// Preserve a known emerging candidate's place in exclusions even below the
 	// FP reporting threshold; it can still receive preferences. With no such
 	// evidence, retain the existing treatment of small anonymous draws as Others.
-	// recordSeatFpVotes applies the reporting threshold to either path later.
+	// recordSeatFpVotes resolves reporting identity and applies the threshold
+	// to the remaining emerging shares after this count.
 	bool const knownEmergingCandidate = IndependentCandidacy::hasKnownEmergingCandidate(
 		run.indCount[seatIndex], separateIndependentPresent, observedEmergingCandidate);
 	double mergedIndependent = 0.0;
@@ -5191,12 +5208,10 @@ bool SimulationIteration::splitRankingIndependent(std::string const& seatName, i
 	// Include the first independent again when recovering the original pool.
 	// Its share stays in the IND slot. The second share comes out of Others.
 	double const wholePool = groupShare + (poolIndependents ? getAt(shares, run.indPartyIndex, 0.0) : 0.0);
-	double const split = std::min(groupShare,
+	double const split = std::min(others,
 		LiveFpIntegration::splitCountedCandidate(*account, wholePool, secondary, isGrouped));
 	if (split <= 0) return false;
-	double const retained = 1.0 - split / groupShare;
-	shares[OthersIndex] = others * retained;
-	if (shares.contains(EmergingPartyIndex)) shares[EmergingPartyIndex] = emergingParty * retained;
+	shares[OthersIndex] = others - split;
 	if (namedPrincipal) shares.erase(EmergingIndIndex);
 	shares[secondary] = split;
 	return true;
@@ -5308,7 +5323,8 @@ void SimulationIteration::countSeatPreferences(int seatIndex, double mergedIndep
 				return model.count(seatIndex, sources, laborTpp, nationalIncoming, *preferenceElection,
 					sensitivity, (run.isLiveAutomatic() && model.isActive()) ||
 						(comparison.reportSources && sensitivity == PreferenceModel::Sensitivity::None),
-					namedIndependentMatches, observation, countContext, leakage);
+					namedIndependentMatches, observation, countContext, leakage,
+					run.isLiveAutomatic() ? liveElection->getSharedThreeWay() : nullptr);
 			}
 			catch (std::exception const& error) {
 				PreferenceModel::CountResult failed;
@@ -5621,22 +5637,24 @@ void SimulationIteration::recordSeatPartyWinner(int seatIndex)
 
 void SimulationIteration::recordSeatFpVotes(int seatIndex)
 {
+	auto& shares = seatFpVoteShare[seatIndex];
 	// Preferences and winners have already been resolved. Under the recording
 	// mutex, first measure the baseline candidate shares used for later live FP
 	// integration. A known candidate's below-threshold draw is still a real share
 	// here; replacing it with zero would give that candidate an artificial prior
 	// mean and variance. Genuinely absent candidates still contribute zeros.
 	if (recordedRun.doingLiveBaselineSimulation) {
-		recordedRun.liveBaselineFpMoments.at(seatIndex).add(seatFpVoteShare[seatIndex]);
+		recordedRun.liveBaselineFpMoments.at(seatIndex).add(shares);
 	}
-	// Now apply the Emerging Independent definition to FP OUTPUT only. For
-	// example, a retained candidate with 6% FP is included in Others when the
-	// threshold is above 6%, regardless of preferences it received. TCP identity
-	// and win records remain intact. All seat FP recording precedes regional and
-	// election FP aggregation, so those reports use this same grouped account.
-	IndependentCandidacy::mergeSmallEmergingFpIntoOthers(
-		seatFpVoteShare[seatIndex], detransformVoteShare(run.indEmergence.fpThreshold));
-	for (auto [partyIndex, fpPercent] : seatFpVoteShare[seatIndex]) {
+	// Classify FP once for the seat histogram and the later regional and
+	// election FP totals. The slot used for counting preferences has already
+	// served its purpose. An observed principal independent always reports as IND.
+	std::optional<int> observedIndependentFromEmerging;
+	if (!countedIndependentInEmergingSlot.empty() && countedIndependentInEmergingSlot[seatIndex])
+		observedIndependentFromEmerging = run.indPartyIndex;
+	IndependentCandidacy::classifyFpForReport(shares,
+		detransformVoteShare(run.indEmergence.fpThreshold), observedIndependentFromEmerging);
+	for (auto [partyIndex, fpPercent] : shares) {
 		recordedRun.cumulativeSeatPartyFpShare[seatIndex][partyIndex] += fpPercent;
 		int bucket = std::clamp(int(std::floor(fpPercent * 0.01 * double(SimulationRun::BucketCount))), 0, SimulationRun::BucketCount - 1);
 		++recordedRun.seatPartyFpDistribution[seatIndex][partyIndex][bucket];

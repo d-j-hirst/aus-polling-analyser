@@ -99,14 +99,16 @@ def comparison_period(window, seconds):
 
 def notice(group, window):
     kind = group.get('commentary_decision')
-    if kind not in ('no_new_counting', 'minor_changes', 'call_update'):
+    if kind not in ('no_new_counting', 'minor_changes', 'call_update', 'revised_forecast'):
         return None
     period = comparison_period(window, group.get('actual_seconds'))
     text = (f'No new counting occurred {period}.' if kind == 'no_new_counting' else
             f'{QUIET_RESULTS} {period}.')
     if kind == 'call_update':
         text = f'There was a small count update {period}.'
-    if group.get('input_revision_changed'):
+    if kind == 'revised_forecast':
+        text = 'The forecast was recalculated with updated inputs or methods, using the same results feed as the previous forecast.'
+    elif group.get('input_revision_changed'):
         text += ' Forecast inputs changed; any resulting forecast movement is listed separately.'
     return {'status': 'complete', 'source': 'local', 'kind': kind,
             'format': 'inline-figures-v1', 'entities': {},

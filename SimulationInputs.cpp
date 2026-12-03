@@ -143,6 +143,9 @@ std::shared_ptr<SimulationInputs const> SimulationInputs::capture(
 	// Record even a missing file. Changing the mode or the assumptions must
 	// invalidate both the betting-odds calibration and the pre-count baseline.
 	files[File::PreferenceModel] = "analysis/Preferences/" + term + ".json";
+	// An operator can mark a code-only change to this election's live model.
+	// It also invalidates the live simulation's cached pre-count calculations.
+	if (simulation.isLive()) files[File::LiveMethodRevision] = "forecasts/" + term + "/live-inputs/method-revision.txt";
 	if (term == "2022vic" || term == "2026vic")
 		files[File::SoftPairingEvidence] = "analysis/Preferences/pairing/" + term + ".json";
 	if (project.parties().separateNationalsIndex() != PartyCollection::InvalidIndex) {
@@ -197,7 +200,9 @@ std::string SimulationInputs::contentIdentity() const
     nlohmann::json files = nlohmann::json::object();
     for (auto const& [pathName, text] : contents)
         files[pathName] = text ? nlohmann::json(*text) : nlohmann::json(nullptr);
-    return LiveAutomation::digest(nlohmann::json{{"settings",settings},
+    auto stableSettings = nlohmann::json::parse(settings);
+    stableSettings.at("model").erase("updated");
+    return LiveAutomation::digest(nlohmann::json{{"settings",stableSettings},
         {"seats",seatContents.value_or("")},{"files",files}}.dump());
 }
 

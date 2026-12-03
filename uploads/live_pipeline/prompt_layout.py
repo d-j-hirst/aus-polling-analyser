@@ -293,6 +293,8 @@ def input_messages(packet, instructions, settings, *, include_local_win_order=Fa
                    'source_first_preferences': sample['sources']}
             for seat, sample in packet['reported_preference_samples'].items()}
         comparison['preference_sample_context'] = (
+            'A changed sample means the forecast received or incorporated different evidence. '
+            'Do not say the ballots were newly counted or published during the comparison. '
             'For a material change, name the sampled voters and who gained on whom in the exclusion count. '
             'Connect that evidence to the observed change in the chance of reaching the final two or winning. '
             'A ballot total or a statement that the forecast used the sample does not explain its direction. '

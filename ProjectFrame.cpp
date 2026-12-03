@@ -612,18 +612,7 @@ void ProjectFrame::onLiveProgress(wxTimerEvent&) {
                     for (auto const& entry : std::filesystem::directory_iterator(directory/"receipts")) {
                         if (entry.path().extension() != ".json") continue;
                         auto receipt = LiveAutomation::readJson(entry.path());
-                        std::string published = "none";
-                        if (receipt.contains("latest_source_time") && receipt["latest_source_time"].is_string())
-                            published = LiveSnapshot::formatWatcherLocalTime(receipt["latest_source_time"].get<std::string>());
-                        else if (receipt.contains("latest_forecast_id") && receipt["latest_forecast_id"].is_string())
-                            published = receipt["latest_forecast_id"].get<std::string>();
-                        auto const destination = entry.path().stem().string();
-                        liveWatchSummary += "\nLatest snapshot on "+destination+" server: "+published;
-                        if (receipt.contains("last_receipt_at") && receipt["last_receipt_at"].is_string())
-                            liveWatchSummary += "\nLast upload acknowledged by "+destination+" server: "+
-                                LiveSnapshot::formatWatcherLocalTime(receipt["last_receipt_at"].get<std::string>());
-                        if (receipt.contains("forecasts")) for (auto const& [id,record] : receipt["forecasts"].items())
-                            if (!record.value("accepted",false)) { liveWatchSummary += " - "+record.value("error",std::string("pending")); break; }
+                        liveWatchSummary += LiveSnapshot::formatUploadStatus(entry.path().stem().string(), receipt);
                     }
             } catch (std::exception const& error) { liveWatchSummary = std::string("Could not read watcher status: ")+error.what(); }
         }

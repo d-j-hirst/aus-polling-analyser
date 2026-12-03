@@ -416,7 +416,8 @@ void Session::save(bool checkpoint) {
     for (auto const& [hash,record] : ledger["captures"].items()) {
         auto state = record.value("state", "unknown");
         counts[state] = counts.value(state,0)+1;
-        if (state == "accepted" && record.at("source_time").get<std::string>() > ledger.value("last_attempt_source", ""))
+        if (state == "accepted" && (record.at("source_time").get<std::string>() > ledger.value("last_attempt_source", "") ||
+            (ledger.contains("pending_revision") && record.at("source_time") == ledger.at("latest_accepted"))))
             ++awaitingForecast;
     }
     json summary{{"state",ledger.value("state","paused")},{"counts",counts},
@@ -469,12 +470,18 @@ std::string Session::restoreReadyForecast(std::filesystem::path const& package) 
         (ledger.contains("in_flight") && ledger["in_flight"].at("id") == id && ledger["in_flight"].at("hash") != hash))
         throw std::runtime_error("Forecast and retained feed disagree at " + package.string());
     record["source_time"] = time;
-    // Older runs could deliberately recalculate one feed after an edit.
-    // Preserve both archived IDs and remember the last successful one.
-    if (record.value("forecast", "") != "completed" || record.value("forecast_id", "") < id)
+    // Directory order is arbitrary. Keep every published ID, but only the
+    // newest one can acknowledge a pending change to this count.
+    record["completed_ids"][id] = true;
+    if (record.value("forecast_id", "") <= id) {
         record["forecast_id"] = id;
-    record["forecast"] = "completed";
-    record["forecast_message"] = "Recovered completed numerical handoff after restart.";
+        record["forecast"] = "completed";
+        record["forecast_revision"] = report.value("input_revision", "");
+        record.erase("failed_revision");
+        record["forecast_message"] = "Recovered completed numerical handoff after restart.";
+        if (ledger.contains("pending_revision") && report.value("input_revision", "") == revision() &&
+            time == ledger.value("latest_accepted", "")) ledger.erase("pending_revision");
+    }
     return time;
 }
 void Session::recoverHandoffs() {
@@ -488,6 +495,8 @@ void Session::recoverHandoffs() {
     auto attempted = ledger.value("last_attempt_source", "");
     auto latest = ledger.value("latest_forecast", "");
     for (auto const& record : ledger.at("captures")) {
+        if (record.contains("completed_ids"))
+            for (auto const& entry : record.at("completed_ids").items()) completed.insert(entry.key());
         auto id = record.value("forecast_id", "");
         if (std::regex_match(id, numbered)) next = std::max(next, std::stoi(id.substr(1)) + 1);
         auto outcome = record.value("forecast", "");
@@ -522,15 +531,21 @@ void Session::recoverHandoffs() {
     }
     if (ledger.contains("in_flight")) {
         auto const& attempt = ledger.at("in_flight");
-        auto const& source = ledger.at("captures").at(attempt.at("hash").get<std::string>());
-        if (completed.contains(attempt.at("id").get<std::string>()) || source.value("forecast", "") == "completed")
+        if (completed.contains(attempt.at("id").get<std::string>()))
             ledger.erase("in_flight");
     }
     checkUploadedPackages(folder);
     ledger["next_forecast"] = next;
     if (!latest.empty()) ledger["latest_forecast"] = latest;
     if (!attempted.empty()) ledger["last_attempt_source"] = attempted;
-    if (!latest.empty() && latest == attempted) ledger["last_forecast_error"] = "";
+    if (!latest.empty() && latest == attempted) {
+        // A failed revision can share its date with a successful original.
+        // Keep that failure visible until the replacement actually succeeds.
+        for (auto const& record : ledger.at("captures")) {
+            if (record.value("source_time", "") == latest && record.value("forecast", "") == "completed" &&
+                !record.contains("failed_revision")) ledger["last_forecast_error"] = "";
+        }
+    }
 }
 
 // An upload-paced replay cannot deliver its next capture until the current
@@ -579,22 +594,42 @@ void Session::arm(std::optional<std::string> revision, bool acknowledgeChange, b
     }
     try { recoverHandoffs(); }
     catch (...) { inbox.reset(); throw; } // Preserve both copies for recovery.
-    if (revision && ledger.contains("input_revision") && ledger["input_revision"] != *revision && !acknowledgeChange)
-        throw std::runtime_error("Forecast inputs changed since this run stopped. Review them and explicitly Resume.");
-    if (revision && ledger.value("input_revision", "") != *revision) {
-        if (!ledger.contains("revisions")) ledger["revisions"] = json::array();
-        ledger["revisions"].push_back({{"revision",*revision},{"at",Timestamp::now().formatIsoUtc()}});
-        ledger["input_revision"] = *revision;
-    }
-    // Older sessions used this flag to repeat the latest forecast after an
-    // input edit. A revision applies from the next distinct feed observation.
+    if (revision) updateRevision(*revision);
+    // Discard an obsolete, unqualified restart flag from older sessions.
     ledger.erase("needs_forecast");
+    if (acknowledgeChange && !this->revision().empty())
+        for (auto const& record : ledger.at("captures"))
+            if (record.value("source_time", "") == ledger.value("latest_accepted", "") &&
+                record.value("failed_revision", "") == this->revision()) ledger["pending_revision"] = this->revision();
     if (acknowledgeChange && settings.at("kind") == "replay") requeueFailedReplayCapture(ledger);
     settings.erase("input_revision");
     if (ledger.contains("input_revision")) settings["input_revision"] = ledger.at("input_revision");
     atomicJson(folder/"run.json",settings);
     setState("armed");
     if (monitor && startMonitor) inbox->start();
+}
+void Session::updateRevision(std::string const& next) {
+    if (!inbox) throw std::runtime_error("Only the active watcher can update the forecast inputs.");
+    if (next == revision()) return;
+    if (!revision().empty() && !ledger.value("latest_accepted", "").empty()) {
+        ledger["pending_revision"] = next;
+        for (auto& record : ledger.at("captures")) {
+            if (record.value("source_time", "") != ledger.at("latest_accepted") || record.value("forecast", "") != "completed") continue;
+            if (!record.contains("forecast_revision")) {
+                // Older ledgers recorded only the ID. Its immutable handoff
+                // identifies the inputs actually used for this count.
+                auto path = folder/"packages"/record.at("forecast_id").get<std::string>()/"numerical.json";
+                if (std::filesystem::is_regular_file(path)) record["forecast_revision"] = readJson(path).value("input_revision", "");
+            }
+            if (record.value("forecast_revision", "") == next) ledger.erase("pending_revision");
+            break;
+        }
+    }
+    ledger["revisions"].push_back({{"revision",next},{"at",Timestamp::now().formatIsoUtc()}});
+    ledger["input_revision"] = next;
+    settings["input_revision"] = next;
+    atomicJson(folder/"run.json",settings);
+    save(true);
 }
 void Session::setState(std::string const& state, std::string const& message) {
     if (!inbox) throw std::runtime_error("This process does not own the forecasting run; its state was not changed.");
@@ -703,28 +738,44 @@ std::optional<Capture> Session::ingest(Reader const& reader,
     for (auto const& [hash,record] : ledger["captures"].items()) {
         if (record.value("state", "") != "accepted") continue;
         std::string time = record.at("source_time");
-        if (time <= ledger.value("last_attempt_source", "") || record.value("forecast", "") == "completed") continue;
+        bool revisionDue = ledger.contains("pending_revision") && time == ledger.value("latest_accepted", "");
+        if (!revisionDue && (time <= ledger.value("last_attempt_source", "") || record.value("forecast", "") == "completed")) continue;
         if (!newest || time > newest->sourceTime)
             newest = Capture{{LiveResultsInput::pathFromUtf8(record.at("file").get<std::string>()),{}},hash,record.at("delivered_at"),time};
     }
     if (newest) {
+        auto const& record = ledger.at("captures").at(newest->hash);
+        if (record.value("forecast", "") == "completed") newest->revisesForecastId = record.at("forecast_id");
         std::string code;
         for (unsigned char c : newest->sourceTime.substr(0,19)) if (std::isdigit(c)) code += char(c);
         newest->file.timestamp = code;
         newest->file.sourceObservationTime = newest->sourceTime;
+        if (settings.at("kind") == "live") {
+            // The feed clock still dates the votes. Independently published
+            // preference samples are eligible up to the start of the live run.
+            auto cutoff = Timestamp::now().formatIsoUtc() + "Z";
+            if (ledger.contains("in_flight")) {
+                auto const& attempt = ledger.at("in_flight");
+                if (attempt.at("hash") == newest->hash && attempt.value("input_revision","") == revision())
+                    cutoff = attempt.value("preference_evidence_through", cutoff);
+            }
+            newest->file.preferenceEvidenceThrough = cutoff;
+        }
     }
     return newest;
 }
 std::string Session::reserveForecast(Capture const& capture) {
-    if (capture.sourceTime <= ledger.value("last_attempt_source", "") ||
-        ledger.at("captures").at(capture.hash).value("forecast", "") == "completed")
+    bool revisionDue = ledger.contains("pending_revision") && capture.sourceTime == ledger.value("latest_accepted", "");
+    if (!revisionDue && (capture.sourceTime <= ledger.value("last_attempt_source", "") ||
+        ledger.at("captures").at(capture.hash).value("forecast", "") == "completed"))
         throw std::runtime_error("This feed observation has already been attempted in this run: " + capture.sourceTime);
     if (ledger.contains("in_flight") && ledger["in_flight"].at("hash") == capture.hash &&
         ledger["in_flight"].value("input_revision", "") == revision())
         return ledger["in_flight"].at("id"); // An unfinished attempt retains its identity after a crash.
     if (ledger.contains("in_flight")) {
         std::string interrupted = ledger["in_flight"].at("hash");
-        ledger["captures"].at(interrupted)["forecast"] = "interrupted_superseded";
+        auto& interruptedRecord = ledger["captures"].at(interrupted);
+        if (interruptedRecord.value("forecast", "") == "running") interruptedRecord["forecast"] = "interrupted_superseded";
     }
     int sequence = ledger.value("next_forecast",1); ledger["next_forecast"] = sequence+1;
     std::ostringstream id; id << "f" << std::setfill('0') << std::setw(8) << sequence;
@@ -732,15 +783,34 @@ std::string Session::reserveForecast(Capture const& capture) {
         if (record.value("state", "") == "accepted" && !record.contains("forecast") &&
             record.at("source_time").get<std::string>() < capture.sourceTime) record["forecast"] = "skipped_newer_available";
     auto& record = ledger["captures"].at(capture.hash);
-    record["forecast_id"] = id.str(); record["forecast"] = "running";
+    // While revising a published count, its original successful handoff stays
+    // authoritative until the replacement has its own durable ready marker.
+    if (capture.revisesForecastId.empty()) {
+        record["forecast_id"] = id.str(); record["forecast"] = "running";
+    } else record["completed_ids"][capture.revisesForecastId] = true;
     ledger["in_flight"] = {{"id",id.str()},{"hash",capture.hash},{"source_time",capture.sourceTime},
         {"input_revision",revision()}};
+    if (capture.file.preferenceEvidenceThrough)
+        ledger["in_flight"]["preference_evidence_through"] = *capture.file.preferenceEvidenceThrough;
     save(); return id.str();
 }
 void Session::finishForecast(Capture const& capture,bool success,std::string const& message) {
     ledger["last_attempt_source"] = capture.sourceTime;
     auto& record = ledger["captures"][capture.hash];
-    record["forecast"] = success ? "completed" : "failed";
+    auto id = ledger.at("in_flight").at("id").get<std::string>();
+    if (success || capture.revisesForecastId.empty()) {
+        record["forecast_id"] = id;
+        record["forecast"] = success ? "completed" : "failed";
+    } else {
+        record["failed_attempts"].push_back({{"forecast_id",id},{"message",message}});
+        record["failed_revision"] = revision();
+    }
+    if (success) {
+        record["completed_ids"][id] = true;
+        record["forecast_revision"] = revision();
+        record.erase("failed_revision");
+    }
+    ledger.erase("pending_revision");
     record["forecast_message"] = message;
     ledger["last_forecast_error"] = success ? "" : message;
     if (success) ledger["latest_forecast"] = capture.sourceTime;

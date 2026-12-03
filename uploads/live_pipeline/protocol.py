@@ -157,6 +157,9 @@ class Server:
         if response.status_code == 409:
             existing = response.json().get('existing_forecast_id', '')
             if isinstance(existing, str) and existing != identity and re.fullmatch(r'f[0-9]{8}', existing):
+                if existing == payload['forecast'].get('revises_forecast_id'):
+                    raise ValueError('Destination rejected a revised forecast as a duplicate. '
+                                     'Update its live publication API. This upload will retry.')
                 raise DuplicateObservation(existing)
         response.raise_for_status()
         receipt = response.json()
@@ -215,10 +218,15 @@ class UploadQueue:
                 if accepted is None:
                     # Idle polls and already acknowledged packages do no migration work.
                     self.fill_older_receipts(state['forecasts'], payload['run']['timezone'])
-                    accepted = {source_observation(past): key for key, past in state['forecasts'].items()
+                    accepted = {source_observation(past): key for key, past in sorted(state['forecasts'].items())
                                 if key != 'origin' and past.get('accepted') and past.get('source_fingerprint') and past.get('source_time')}
-                if source in accepted:
+                parent = forecast.get('revises_forecast_id')
+                if parent and not state['forecasts'].get(parent, {}).get('accepted'):
+                    raise ValueError(f'Waiting for the earlier forecast {parent} to be acknowledged at {name}.')
+                if source in accepted and accepted[source] != parent:
                     raise DuplicateObservation(accepted[source])
+                if parent and (not source or accepted.get(source) != parent):
+                    raise ValueError(f'The earlier forecast {parent} belongs to a different count.')
                 receipt = server.submit(payload, ready['sha256'])
                 record = {'accepted': True, 'receipt': receipt}
                 if source:

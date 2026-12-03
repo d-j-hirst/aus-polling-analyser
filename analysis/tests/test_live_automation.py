@@ -108,6 +108,40 @@ class AutomationTests(unittest.TestCase):
         account['counted_votes'] = 50
         self.assertEqual(rule_commentary.quiet_realignment_headlines(packet), [])
 
+    def test_victorian_adjustments_use_first_confirmed_forecast_even_after_publisher_upgrade(self):
+        cfg = dict(config(), run_id='2026vic-live', election='2026vic', timezone='Australia/Melbourne')
+        atomic(self.root/'run.json', cfg)
+        worker = Processor(self.root)
+        self.addCleanup(worker.close)
+
+        def archive(index, flags):
+            identity = f'f{index:08d}'
+            n = dict(numerical(identity, '2026-12-02T15:30:03'), run_id=cfg['run_id'],
+                     diagnostic_file=str(self.root/(identity+'.json')))
+            rows = [{'district': seat, 'shared_with_other_districts': flag}
+                    for seat, flag in zip(('Williamstown', 'Ivanhoe'), flags)]
+            atomic(self.root/(identity+'.analysis.json.gz'), {'preference_count_observations': rows})
+            put(self.root, n)
+            worker.summary_index[identity] = {}
+            return n
+
+        old = archive(1, (True, False))
+        self.assertIsNone(worker.victorian_adjustment_time(old, {}))
+        first = archive(2, (True, True))
+        self.assertEqual(worker.victorian_adjustment_time(first, {}), '2026-12-02T04:30:03+00:00')
+        # A model-only rerun takes effect at completion, even on the same EC file.
+        first.update(revises_forecast_id=old['forecast_id'], completed_at='2026-12-02T05:11:56')
+        put(self.root, first)
+        later = archive(3, (True, True))
+        timestamp = '2026-12-02T05:11:56+00:00'
+        self.assertEqual(worker.victorian_adjustment_time(later, {}), timestamp)
+        atomic(self.root/'packages'/first['forecast_id']/'publication.json',
+               {'report': {'modelAdjustmentTimes': {'sharedThreeCandidateCounts': timestamp}}})
+        with patch.object(comparisons, 'load_json', side_effect=AssertionError('unnecessary archive read')):
+            self.assertEqual(worker.victorian_adjustment_time(later, {'shared_victorian_three_counts': True}), timestamp)
+            self.assertEqual(worker.victorian_adjustment_time(later, {'shared_victorian_three_counts': False}), timestamp)
+        self.assertIsNone(worker.victorian_adjustment_time(dict(later, run_id='other-run'), {}))
+
     def test_widespread_fp_revisions_exclude_fresh_and_declaration_counts(self):
         from live_pipeline.rule_evidence import ordinary_revisions
         def event(old, new, category='Ordinary'):
@@ -1923,6 +1957,19 @@ class AutomationTests(unittest.TestCase):
         self.assertIn('**5 districts**', summary)
         self.assertEqual(len(sections), 2)
         self.assertLessEqual(sections[1]['text'].count('\n- '), 2)
+        for seat in new['seats']:
+            self.assertEqual(summary.count('In {seat:'+seat+'},'), 1)
+        for i in range(7):
+            for side in (old, new):
+                side['seats'][f'Further {i}'] = deepcopy(side['seats']['Light'])
+        group = comparisons.compare(new, old, [], counts({'0':150,'2':100}), counts({'0':100,'2':100}))
+        packet = comparisons.prompt_packet(new, group)
+        packet['actual_seconds'] = 10800
+        local = rule_commentary.comparison_context(group, packet)
+        summary, sections, _ = rule_commentary.write(packet, (old,new), local, '3h')
+        self.assertIn('**12 districts**', summary)
+        self.assertEqual(summary.count('In {seat:'), 10)
+        self.assertEqual(len(sections), 2)
 
     def test_rules_require_fresh_matched_donor_ballots_for_a_flow_headline(self):
         flow = {'parties':['2','0','1'], 'change_pp':4}
@@ -2869,6 +2916,70 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(console.getvalue().count('Held'), 1)
         restarted.tick_destination('test', server)
         self.assertEqual(server.submit.call_count, 4)
+
+    def test_same_count_revision_is_prepared_and_uploaded_once_per_destination(self):
+        self.origin()
+        first = put(self.root, numerical())
+        revised = numerical('f00000002', chance=72)
+        revised.update(revises_forecast_id=first.name, input_revision='updated', input_fingerprint='updated')
+        second = put(self.root, revised)
+        with closing(Processor(self.root)) as worker:
+            worker.tick()
+        payload = read(second/'publication.json')
+        self.assertEqual(payload['forecast']['revises_forecast_id'], first.name)
+        previous = payload['comparisons']['previous']
+        self.assertEqual(previous['actual_seconds'], 0)
+        self.assertTrue(previous['input_revision_changed'])
+        self.assertTrue(previous['count_activity']['known'])
+        self.assertEqual(previous['count_activity']['changed_votes'], 0)
+        self.assertTrue(any(r['change_pp'] == 17 for r in previous['win_changes']))
+        notice = payload['commentary']['previous']
+        self.assertIn('same results feed', notice['text']['summary'])
+        self.assertIn('72.0% (+17.0 pp)', notice['text']['summary'])
+        self.assertIn('{seat:Light}', notice['entities'])
+        server = Mock()
+        server.submit.side_effect = lambda body, sha: dict(run_id=config()['run_id'],
+            latest_forecast_id=None if body['forecast']['origin'] else body['forecast']['forecast_id'],
+            published_at=utc())
+        for destination in ('local', 'test'):
+            for _ in range(2):
+                state = UploadQueue(self.root, {}).tick_destination(destination, server)
+                self.assertEqual(state['latest_forecast_id'], second.name)
+                self.assertTrue(state['forecasts'][first.name]['accepted'])
+        self.assertEqual(server.submit.call_count, 6)
+
+    def test_same_feed_highlights_explain_the_larger_three_candidate_count_used(self):
+        self.origin()
+        first = put(self.root, numerical())
+        revised = numerical('f00000002')
+        revised.update(revises_forecast_id=first.name, input_revision='updated', input_fingerprint='updated')
+        second = put(self.root, revised)
+        # The feed's allocations are identical. Only the cumulative count
+        # brought in from a separate commission workbook has been updated.
+        def evidence(numerical, _):
+            if numerical.get('origin'):
+                return observed({})
+            forecast = observed({'0': 50, '1': 30, '2': 20})
+            ballots = 300 if numerical['forecast_id'] == second.name else 100
+            row = {'district': 'Light', 'sampled_preference_ballots': ballots,
+                   'flow_percent': {'ALP': 20, 'LIB': 40, 'GRN': 40},
+                   'sampled_candidate_totals': {'ALP': ballots, 'LIB': 3*ballots, 'GRN': 2*ballots}}
+            forecast['manual_count_observations'] = comparisons.preference_count_observations(
+                {'preference_count_observations': [row]})
+            forecast['manual_preferences'] = {'Light': {'sample_conditioned_draws': 500}}
+            return forecast
+        with patch.object(comparisons, 'evidence', side_effect=evidence), closing(Processor(self.root)) as worker:
+            worker.tick()
+        payload = read(second/'publication.json')
+        previous = payload['comparisons']['previous']
+        self.assertEqual(previous['count_activity']['changed_votes'], 0)
+        self.assertNotIn('reported_preference_samples', previous)
+        notice = payload['commentary']['previous']
+        self.assertIn('The forecast now uses the three-candidate-preferred count in {seat:Light}, '
+                      'covering **1,800 formal ballots** (up from **600** in the earlier forecast).',
+                      notice['text']['summary'])
+        self.assertIn('Of the **300 ballots** transferred', notice['text']['developments'][0]['text'])
+        self.assertIn('{seat:Light}', notice['entities'])
 
     def test_upload_refreshes_expired_registration_but_respects_permission_denial(self):
         # Long-running uploaders can outlive their JWT. Exercise the actual

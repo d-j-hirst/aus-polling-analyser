@@ -68,6 +68,17 @@ struct PreparedCountObservation {
 	std::optional<ThreeCandidateTppPrior> tppPrior{};
 };
 
+// For a party trio, keep the Labor/Coalition order on every ballot. For
+// each major, estimate which fraction of its first-ranked ballots move the
+// third party to first, or which fraction with the third first and that
+// major second move the major to first. The original estimate contributes
+// one district with zero movement. The keys are Labor, Coalition, third.
+struct ThreeWayMovement {
+	std::array<double,2> towardsThird{}, towardsMajor{};
+	double weight = 1.;
+};
+using SharedThreeWay = std::map<std::array<int,3>, ThreeWayMovement>;
+
 // The district's simulated formal turnout makes the published sample and
 // drawn FP shares comparable. Counted classic TPP takes precedence over an
 // estimate based on the sample, including when the count is still partial.
@@ -234,7 +245,13 @@ public:
 		Sensitivity sensitivity = Sensitivity::None, bool reportFinalSources = false,
 		bool namedIndependentMatches = true, PreparedCountObservation const* observation = nullptr,
 		std::optional<ThreeCandidateCountContext> countContext = {},
-		std::optional<CoalitionPreference::Leakage> partnerLeakage = {}) const;
+		std::optional<CoalitionPreference::Leakage> partnerLeakage = {},
+		SharedThreeWay const* sharedThree = nullptr) const;
+	// Compare the observed donor mix with its predicted rankings before this
+	// sample was used locally. Add at most one district of evidence per call.
+	bool addThreeWayEvidence(SharedThreeWay& shared, int district,
+		PreparedCountObservation const& observation, std::span<Source const> sources,
+		double laborTpp, bool namedIndependentMatches) const;
 	// Expected original-source rates from the same ranking profiles, using
 	// the supplied district primaries and pre-count classic flow assumptions.
 	// Each source's fractions are returned in the order of the supplied survivors.
@@ -352,7 +369,7 @@ private:
 		Shares const& primaries, std::vector<int> candidates, double laborTpp,
 		bool dual, CoalitionPreference::Leakage leakage, double nationalIncoming, ElectionDraw const& election,
 		bool namedIndependentMatches) const;
-	void applyHistoricalTransfer(std::vector<Ranking>& rankings, Shares const& weights, int district,
+	bool applyHistoricalTransfer(std::vector<Ranking>& rankings, Shares const& weights, int district,
 		int source, int independent, Shares const& primaries, ElectionDraw const& election,
 		bool namedIndependentMatches, std::uint64_t localSeed) const;
 	void applyIncumbentPairPreferences(std::vector<Ranking>& rankings, Shares const& weights, int district,
@@ -396,6 +413,7 @@ private:
 	std::array<std::array<std::vector<Strength>, ProfileCount>, 2> liberalGeographicStrengths;
 	std::vector<Context> contexts;
 	std::map<int, double> independentOverMajor;
+	std::optional<int> victorianSocialists;
 	std::optional<double> nationalGreensOverLabor, nationalOneNationOverLabor;
 };
 

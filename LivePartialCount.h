@@ -146,12 +146,16 @@ struct Evidence {
     // Keep the two original tallies as well as the measured flow. An identical
     // TCP can reappear after a withdrawal beside a much larger FP return.
     int firstTcpVotes = 0, secondTcpVotes = 0;
+    // Share of the normal learning weight retained for outstanding votes.
+    // A possible error in this exact category batch need not be repeated
+    // across every later batch. Its published ballot counts remain intact.
+    double reliability = 1;
 };
 
 inline double evidenceOffset(double prior, std::optional<Evidence> const& evidence, int first, int second) {
     if (!evidence || evidence->first != first || evidence->second != second) return prior;
     double weight = evidence->preferenceVotes/(evidence->preferenceVotes+PriorPreferenceVotes);
-    return prior+weight*(evidence->offset-prior);
+    return prior+evidence->reliability*weight*(evidence->offset-prior);
 }
 
 inline double preferenceRate(int candidate, Flows const& flows, double offset) {

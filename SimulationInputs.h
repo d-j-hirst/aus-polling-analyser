@@ -30,7 +30,7 @@ public:
 		RegionBase, RegionPolls, RegionMix, RegionMixParameters,
 		RegionTppDeviations, RegionOnDeviations, RegionOnDeviationsLowercase,
 		PreferenceModel, CoalitionPreferenceHistory, OneNationDistrictFp, GroupedFpPriors, SoftPairingEvidence,
-		IndicativePreferenceHistory
+		IndicativePreferenceHistory, LiveMethodRevision
 	};
 
 	// seatContents is the text already consumed by seat import, not another read.

@@ -58,6 +58,7 @@ private:
         LiveAutomation::Capture const* capture, std::optional<std::filesystem::path> diagnostic = {},
         std::optional<Timestamp> completedAt = {});
     std::string automaticInputRevision(Simulation const& simulation);
+    std::string preparedModelIdentity;
     void releaseRetiredRuns();
     void calculateSimulation(Simulation::Id id, Input const& input, LiveSimulationUpdate& output);
     CalculationAttempt runSimulation(Simulation::Id id, Input const& input);

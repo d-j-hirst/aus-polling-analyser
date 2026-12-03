@@ -24,7 +24,9 @@ std::optional<PreferenceCountCutoff> snapshotPreferenceCutoff(
 	std::optional<CurrentFile> const& selected, std::string const& electionRegion)
 {
 	if (!selected) return std::nullopt;
-	// A watched forecast is dated by the commission's count. At 11:55 am
+	if (selected->preferenceEvidenceThrough)
+		return PreferenceCountCutoff{*selected->preferenceEvidenceThrough, electionRegion};
+	// A replay is dated by the commission's count. At 11:55 am
 	// in Adelaide, for example, a sample published at 12:10 pm Sydney time
 	// that day is already known. Use the election's clock for an unzoned feed.
 	if (selected->sourceObservationTime) {

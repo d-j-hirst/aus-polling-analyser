@@ -217,6 +217,10 @@ struct FpIntegrationInformation {
 	// in Others. Each receives the same fraction of a draw's available Others.
 	std::vector<int> partiesFromOthers;
 	int othersPoolSize = 0;
+	// Relative district FP sizes used to divide the unreported grouped vote
+	// between ballot identities. A party's previous local result, where
+	// identifiable, supplies a better starting size than the 2% default.
+	std::map<int,double> groupedStartingSize;
 	// Accepted election + region movement, in the analyser's log odds times 25.
 	// Freeze the prepared mean: local random count errors must not also enter
 	// the conditional prior indirectly through recalculated regional summaries.
@@ -374,6 +378,7 @@ public:
 		std::span<PreferenceModel::FinalSource const>) const { return {}; }
 	// Current-election three- or four-candidate sample selected for this snapshot.
 	virtual PreferenceModel::PreparedCountObservation const* getPreferenceCountObservation(int) const { return nullptr; }
+	virtual PreferenceModel::SharedThreeWay const* getSharedThreeWay() const { return nullptr; }
 	// Providers without turnout integration return no account. Leave these
 	// intentionally unused parameters unnamed in the default implementation.
 	virtual std::optional<VoteCountAccount> getSeatVoteCountAccount(

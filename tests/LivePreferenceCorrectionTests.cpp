@@ -94,7 +94,7 @@ void checkRetainedPairProtection() {
     using namespace LivePartialCount;
     // Cooper's 26 October 2024 23:01 matched accounts. The PPVC later gained
     // only 25 FP votes while retaining its erroneous TCP. Previously that
-    // small revision removed its roughly 1,417-vote outlier correction.
+    // small revision removed its roughly 1,400-vote outlier correction.
     std::vector<Observation> rows{
         {520,6927,2508,2529,1729,180,true}, // Returning Officer Cooper
         {521,1141,410,357,334,323,false}, {522,1070,447,303,278,268,false},
@@ -108,7 +108,7 @@ void checkRetainedPairProtection() {
     Counts revisedFp{{0,2516},{1,2542},{2,1733},{4,102},{7,59}};
     auto before = prepare(rows).front();
     assert(before.broadProbability > .999 && before.peers == 14);
-    assert(before.expectedRevision > 1400 && before.expectedRevision < 1430);
+    assert(before.expectedRevision > 1400 && before.expectedRevision < 1450);
     auto matched = matchedCounts(basis.fp,basis.tcp,nullptr,false);
     assert(matched && !matched->retainedBasis && !matched->limits(0,1,basis.fp));
     // A current official label must not certify the retained preliminary pair.
@@ -190,6 +190,73 @@ void checkRetainedPairProtection() {
     row.recheckedReconciledPair = verified->recheckedReconciledPair;
     assert(prepare(rows).front().broadProbability == 0);
 }
+
+void checkBenambraEarlyCentres() {
+    using namespace LivePreferenceCorrections;
+    // Matched Benambra reports at 13:45 AEDT on 2 December 2026. Each row
+    // gives formal votes, McKeeman FP, Martin FP, ON FP and transfers to
+    // McKeeman. Wodonga revised its TCP while West Wodonga's tally held.
+    int const ordinary[][5] = {
+        {1089,388,238,316,217},{493,133,127,188,86},{1231,656,183,165,254},{363,106,98,109,72},
+        {350,106,108,96,50},{638,198,146,212,129},{762,153,240,278,142},{160,36,51,62,18},
+        {278,71,97,94,38},{116,31,42,35,23},{976,306,265,274,179},{278,153,44,33,54},
+        {647,159,188,225,105},{61,17,22,18,4},{628,219,157,212,84},{643,150,164,238,117},
+        {165,33,51,63,31},{893,254,197,258,209},{274,67,55,113,73},{1295,430,242,376,318},
+        {1284,417,252,354,307},{287,169,48,53,36},{906,477,147,176,164}
+    };
+    std::vector<Observation> rows;
+    for (auto const& v : ordinary)
+        rows.push_back({rows.size(),double(v[0]),double(v[1]),double(v[2]),double(v[3]),double(v[4]),false});
+    rows.push_back({23,11542,3739,3396,2906,1985,true}); // West Wodonga
+    auto const before = prepare(rows).back();
+    rows.push_back({24,9531,2921,2982,2680,2099,true}); // Wodonga
+    auto const after = prepare(rows);
+    assert(std::abs(logistic(before.prediction) - logistic(after[23].prediction)) < .01);
+    assert(after[23].broadProbability < .01);
+    assert(after[24].broadProbability > after[23].broadProbability && after[24].broadProbability < .8);
+
+    // In a seat with a common primary mix, several early centres consistently
+    // returning the same higher flow can establish an early-voting difference.
+    rows.clear();
+    for (std::size_t i = 0; i < 24; ++i)
+        rows.push_back({i,1000,300,300,200,200. + 8 * (i % 5),false});
+    rows.push_back({24,1000,300,300,200,250,true});
+    auto const ordinaryPrediction = logistic(prepare(rows).back().prediction);
+    for (std::size_t i = 0; i < 8; ++i) rows.push_back({rows.size(),1000,300,300,200,250,true});
+    auto const earlyPrediction = logistic(prepare(rows).back().prediction);
+    assert(earlyPrediction > ordinaryPrediction + .03 && earlyPrediction < .625);
+}
+
+void checkBenambraPostal() {
+    using namespace LivePreferenceCorrections;
+    // The 22 matched election-day reports available at 14:15 on 30 November.
+    // Columns are formal, McKeeman FP, Martin FP, ON FP and transfers to
+    // McKeeman. Each postal report is scored separately against these peers.
+    int const counts[][5] = {
+        {1086,386,237,316,218},{1231,656,183,165,254},{363,106,98,109,72},{347,105,107,95,49},
+        {638,198,146,212,129},{766,154,240,280,143},{162,36,52,63,19},{281,73,100,92,40},
+        {116,31,42,35,23},{976,306,265,274,179},{273,149,45,32,53},{647,159,188,225,105},
+        {61,17,22,18,4},{628,219,157,212,84},{643,150,164,238,117},{165,33,51,63,31},
+        {893,254,197,258,209},{277,66,57,114,72},{1292,429,242,375,316},{1290,417,257,352,308},
+        {289,170,49,53,36},{906,477,147,176,164}
+    };
+    std::vector<Observation> peers;
+    for (auto const& v : counts)
+        peers.push_back({peers.size(),double(v[0]),double(v[1]),double(v[2]),double(v[3]),double(v[4]),false});
+    auto const earlier = prepareCategory(peers,{22,1707,473,689,348,253,false}).value();
+    auto const revised = prepareCategory(peers,{22,1696,471,686,344,444,false}).value();
+    assert(earlier.broadProbability < .001);
+    assert(revised.broadProbability > .90 && revised.broadProbability < .98);
+    assert(revised.expectedRevision < -170 && revised.expectedRevision > -185);
+
+    CategoryFlowCheck check{{{0,471},{1,686},{4,539}},{{0,915},{1,781}},revised.broadProbability};
+    auto cohort = LivePartialCount::measure(check.fp,check.tcp,{{0,1},{1,0},{4,.45}},0,1);
+    double const regularOffset = LivePartialCount::evidenceOffset(0,cohort,0,1);
+    cohort->reliability = check.reliability(check.fp,check.tcp);
+    assert(LivePartialCount::evidenceOffset(0,cohort,0,1) < regularOffset * .10);
+    assert(check.reliability(check.fp,{{0,726},{1,981}}) == 1.);
+    assert(check.reliability({{0,472},{1,685},{4,539}},check.tcp) == 1.);
+}
 }
 
 int main() {
@@ -197,6 +264,8 @@ int main() {
     checkReturningIndependentIdentity();
     checkReturningIndependentFlows();
     checkRetainedPairProtection();
+    checkBenambraEarlyCentres();
+    checkBenambraPostal();
     assert(prepare({}).empty());
     assert(draw(compress({}, 1), 2) == 0);
     auto rows = exampleSeat();
@@ -207,6 +276,19 @@ int main() {
     assert(outlier.peers == 24 && outlier.discrepancy > 5);
     assert(outlier.broadProbability > .95 && outlier.fraction > .95);
     assert(outlier.expectedRevision > 1500);
+    // A category's first matched report can be anomalous. Its reported count
+    // is the same whatever earlier updates the operator chose to simulate.
+    std::vector<Observation> peers(rows.begin(),rows.end()-1);
+    auto const category = prepareCategory(peers,rows.back());
+    assert(category && category->peers == peers.size() && category->broadProbability > .9);
+    assert(category->backgroundProbability == 0 && category->routineProbability == 0);
+    assert(category->revisionLower == -category->gain && category->revisionUpper == category->pool-category->gain);
+    assert(!prepareCategory({},rows.back()));
+    auto confirmedCategory = rows.back();
+    confirmedCategory.recheckedReconciledPair = true;
+    assert(!prepareCategory(peers,confirmedCategory));
+    assert(prepareCategory(peers,peers.front())->broadProbability < .01);
+    assert(prepareCategory({{0,3,1,1,1,1,false}},rows.back())->broadProbability < .5);
     // An explicit reconciled recheck keeps its measured flow even when the
     // regression strongly disagrees. It still trains every other booth's fit.
     auto recheckedRows = rows;

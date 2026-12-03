@@ -121,9 +121,10 @@ final summaries can group unmodelled minor candidates into Others while retained
 booth diagnostics still identify those candidates separately; these identities
 are not instructions to vary an already final count.
 Seat and booth input counts also retain matching live candidate identities.
-An unconfigured final TCP candidate can occupy a generic emerging-party slot
-in the simulator-facing final summary without replacing that candidate's
-identity in the booth evidence. Final projected/count accounts and outcomes
+The largest unconfigured registered party reaching 8% of the district's formal
+FP vote occupies the Emerging Party slot in the final summary. An unconfigured
+party in the official final pair takes priority. The booth evidence retains
+each candidate's identity. Final projected/count accounts and outcomes
 use the authoritative summary; booth comparisons use the original identities.
 Private analysis archives expose each qualifying seat's `final_result` with its
 `basis` and mapped `fp`, `tcp` and `tpp` vote counts.
@@ -400,6 +401,18 @@ For a named candidate at ordinary election-day booths, the forecast also compare
 The fraction of reported ordinary ballots from booths with a historical comparison for this candidate determines how much of the direct update to use. The rest uses the booth model's central estimate for the outstanding votes. With either source of the centre, the precision weight determines how much of the booth draw's variation carries into the forecast. At a 1% precision weight, the booth estimate can set the central share while the prior still supplies 99% of the draw's deviation on the log-odds scale. A candidate lacking any usable pre-election estimate, including a share allocated from Others, has only the booth draw to supply uncertainty.
 
 A separately modelled independent needs a pre-election forecast for the same person to use its spread. This can include a first-time candidate. When there is no such forecast, ordinary FP uses the booth model's estimate and spread for the outstanding votes. The average for a possible emerging independent includes simulations where nobody emerged, so it cannot describe uncertainty about a candidate now receiving votes. Where several independents share a forecast pool, their booth projections still divide the outstanding votes within that pool.
+
+The live Emerging Party estimate tests whether an individual registered party
+within Others could reach 8% of the district's formal first preferences.
+The opening forecast carries through until local results distinguish the ballot
+lines. Each simulation then keeps every candidate's counted votes and divides
+the outstanding group vote using its projected mix and the parties' earlier
+district results where available. Small returns leave room for the opening
+forecast. Once the largest eligible party would fall short even with all the
+group's outstanding votes, the Emerging Party share goes to zero in that draw.
+A party that has already secured 8% of the draw's final turnout qualifies even
+if the opening forecast had no Emerging Party. Only the largest qualifying
+party gets a separate place in the count.
 
 A returning independent needs a match to the same person at the previous election to measure a historical swing. Where a federal geographic estimate supersedes a state comparison, the booth model already uses that evidence. With partial coverage, an 800-vote matched booth and a 200-vote unmatched booth give the direct update 80% weight. If other vote types have also reported, the ordinary calculation contributes in proportion to its coverage of all reported formal ballots.
 
@@ -932,10 +945,10 @@ pool and the district pair total. The main simulator receives that scenario's
 adjusted counted pair, so the correction remains possible even with no further
 votes expected.
 
-The comparison uses ordinary booths and PPVCs with exactly matching FP and TCP
-totals, the district's reported pair, and possible preference gains. Unfinished
-preferences, other services and exhausted OPV counts do not supply a measured
-flow. When FP has been revised but TCP still belongs to a retained original
+Ordinary booths and individual PPVCs supply the district comparison. Each
+measurement needs matching FP and TCP totals, the same pair of finalists and
+possible preference gains. Unfinished preferences and exhausted OPV counts
+cannot establish this measured flow. When FP has been revised but TCP still belongs to a retained original
 matched batch, that original pair continues to supply the outlier comparison.
 Every predictor, including the minor-party mix, uses the original FP account;
 combining old TCP with revised FP would invent a measured preference flow.
@@ -952,14 +965,58 @@ instead leaves no surviving preferences for this correction to move.
 
 The preference flow is a finalist's TCP minus their own FP, divided by FP
 for all candidates outside the finalist pair. The regression relates its log
-odds to that finalist's transformed primary share, the largest non-finalist
-party's share of the preference pool, and PPVC status. These predictors have
+odds to that finalist's transformed primary share and the largest non-finalist
+party's share of the preference pool. These predictors have
 different parent groups: they describe an association rather than interchangeable
 shares. Every target booth is omitted from its regression. Robust weighting
 limits unusual peers' influence, and the comparison scatter gives more weight
 to booths of similar formal size. Sparse comparisons retain fitting uncertainty;
 a booth with no comparable peer receives both reported-flow recheck components,
 but no regression-directed correction.
+
+Early voting centres (EVCs or PPVCs) use the same district comparison as
+election-day booths. A difference specific to early voters starts at zero.
+Other early centres can shift it when their measured flows differ from what
+the primary votes predict. The starting value carries the weight of eight
+booths in the fit. This is a modelling choice using the existing scale for
+borrowing information across booths. A single large EVC supplies at most one
+booth's weight.
+
+When scoring a physical early centre, the model also allows for uncertainty
+about how well the district pattern describes early voters. It starts with
+the same extra variation as a pooled early count, given below. Its variance
+is multiplied by `8 / (8 + W)`, where `W` sums the other early centres'
+weights. Each contributes `n / (n + 100)`, with `n` the number of ballots
+transferred from non-finalists. This lets several independent counts narrow
+the allowance. The centre under examination contributes to neither its own
+prediction nor this measure of support.
+
+Postal, absent, pooled early and other identified district vote categories
+can also be tested from their **first matching FP/TCP report**. The comparison
+uses only the district's physical booths. A category never trains the check
+on itself, another category or a booth. Pooled early-centre counts use the
+same early-voting adjustment. Other categories use the election-day reference. The model
+allows an additional 0.30 of variation in preference log odds, about 7.4
+percentage points near an even split, because people voting by different
+methods can give different preferences even with similar primary votes.
+It includes sampling uncertainty in the peers' total preference ballots as
+well as in the category. The size term in the correction odds stops rising
+at 1,000 formal votes for categories. Large cumulative tallies give precise
+estimates of their own voters but are outside the ordinary booth-size
+calibration. These allowances are modelling choices. The underlying odds
+were fitted to physical booths, so the displayed percentage describes how
+often the model selects a correction and has no separate category error-rate
+calibration.
+
+A category has two possible outcomes. A draw keeps its published count or
+moves its transferred preferences towards the district estimate. The model
+does not add routine booth rechecks to whole categories. The probability of
+keeping the allocation also multiplies the batch's normal influence when
+learning the local flow for outstanding ballots, the district non-classic
+flow and the ranked preference adjustment. Raw counts and completion still
+describe the published batch. An explicitly rechecked pair, a final district
+result, or a count already covered by the directional FP/TCP correction
+receives no additional category correction.
 
 When both effective FP and TCP records are explicitly marked rechecked, and
 pass these same reconciliation checks, the directed correction is disabled.
@@ -1042,11 +1099,14 @@ For a classic pair the transfer changes TPP; for another pair it changes TCP and
 does not invent an observed classic TPP.
 
 The analysis JSON records `live_analysis.preference_rechecking`, with version
-`live-preference-rechecking-4`, calibration identity, preparation time, exclusions,
+`live-preference-rechecking-6`, calibration identity, preparation time, exclusions,
 and per-booth probabilities, relative discrepancy, conditional movement and
 expected revision in candidate votes. `broad_probability` is the absolute
 regression-directed probability; `directed_correction_suppressed_rechecked_pair`
 identifies reconciled rechecked pairs for which that probability is zero.
+Category rows include `vote_category` and use the same probability for
+the public possible-error bands. A discounted `preference_batch` records
+`fraction_of_learning_weight_retained`.
 `uses_retained_tcp_basis` identifies temporarily revised accounts: `formal_votes`
 then describes the original measured batch, and `current_fp_votes` the current
 FP total. `revision_lower_votes` and `revision_upper_votes` give the permitted

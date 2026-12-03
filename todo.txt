@@ -1,28 +1,9 @@
+for 2023nsw:
+-handle OPV
+-full chronology/commentary for each individual seat, following same patterns as used for forecast highlights.
+-per-seat late-count commentary on why the model is projecting what it is projecting and how it sees the final vote playing out per category.
+-more detailed handling of preferences especially with regard to composition of Others.
 
- -recompose tcp votes for seats (only where they're the same combo as last time, leave other scenarios until later)
- 
--16.9695 - priorFpShare
- 
- -deviations can be injected into the mean expectation for election/region/seat by simply adding it to the (transformed) values
- -variance is a little more tricky, but can be approximated for now with a sliding linear scale (never exceeding pre-election variance)
-  -could use a mix between historically observed variance with complete correlation and historically observed variance with no correlation, with mix factor and "historical observations" just guesstimates for a first pass.
- -observe Nationals ratio (compare to expectations)
- -secondary categories (vote type, urban/rural status, maybe booth size) can then be identified based on patterns in specific deviations. This can be done at whole-election level for a simpler implementation.
- (-doing the above with only vote type as a secondary category probably enoguh for WA election, test on vic/qld elections with any remaining spare time-)
- -rudimentary use of tcp estimates for relevant seats
- 
- ## Changes for live-simulations v2.5
-  -Wannon 18:38: RESOLVED (Two bad TCP booths for independent, significant adjustment warranted)
-  -Menzies 19:13: RESOLVED (greater confidence in TPP swing > slightly worse FP results)
-  -Solomon 20:37: RESOLVED (Existing swing removes margin and expected drop in PPVC votes (which doesn't eventuate) puts ALP behind)
-  -Wills 20:49: RESOLVED (Booth TCP swings were strong (except certain redistributed) but later PPVCs/declarations didn't follow the trend)
-  -20:58: RESOLVED (Low swing on booths + strong PPVC/dec bias pushes low but in the end do not follow the pattern)
-  -Wills 22:55: RESOLVED (Did not actually happen?)
-  -Calwell early post-count: RESOLVED (There was a real issue: the wrong IND was used for preference distribution. Now split between IND and non-IND)
-  -Menzies Wed 15:33 - RESOLVED (This was a booth correction in the Wattle Park booth)
-  -Kooyong Wed 15:33 - PARTIALLY RESOLVED (Some real inconsistencies were fixed, but the tcpCompletion and fpCompletion are still not in sync. No obvious candidates, and this only affects declaration votes, so we'll move on for now)
-  
-  -SA issue to investigate: 1:30ish Sunday update moved Ngadjuri/Hammond significantly towards ON. Possible cause: PPVC size was overestimated, leaving too few remaining votes for ALP/LNP to catch up. Is this just an isolated issue with this election or would fixing this help elsewhere? This might be helped by measing booth size vs expectations by booth/vote type as well as the vote shares themselves.
   
  The moves in Wannon and Lilley are likely driven by the `TCP progress` and `TPP progress` count advancement, which can move the projection significantly by shifting the expected preference flows for the existing FP votes even though no new FP votes were counted. Keep that in mind for future reports.
  

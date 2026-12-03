@@ -4,7 +4,7 @@
   "folder": ".",
   "description": "Authored seat configuration consumed by the C++ forecast pipeline.",
   "created_at_utc": "2026-07-23T23:22:01Z",
-  "updated_at_utc": "2026-11-28T16:50:29Z",
+  "updated_at_utc": "2026-11-30T11:05:44Z",
   "categories": {
     "forecast_seats": {
       "description": "Election-specific seat configuration used by forecast simulation.",
@@ -14,7 +14,7 @@
         "*-grouped-fp-priors.json"
       ],
       "exclude_patterns": [],
-      "semantic_revision": 69,
+      "semantic_revision": 70,
       "files": {
         "2013fed.txt": {
           "sha256": "d6d75e40d7ece21df752d6edb476d99a7210847b6c1ebbb9be905b6e832cb0cd",
@@ -67,9 +67,9 @@
           "recorded_mtime_utc": "2026-10-22T03:31:54.525072Z"
         },
         "2025fed.txt": {
-          "sha256": "4d72f272599ca758426097654ad83cddc532dd2190654f251850f670ce871bb3",
-          "size_bytes": 77621,
-          "recorded_mtime_utc": "2026-11-14T08:48:31.979103Z"
+          "sha256": "bf6ac2d2ddac24d96eda3aa93384cbdbe084f9311942394993b49399b3765fe7",
+          "size_bytes": 77766,
+          "recorded_mtime_utc": "2026-11-27T11:43:53.941369Z"
         },
         "2025wa.txt": {
           "sha256": "d91a5e3b8e51a1faffe25175f01038ca0fa08f22f052b7532b0a41ab03af801a",
@@ -1623,9 +1623,30 @@
             "parties": [],
             "stages": []
           }
+        },
+        {
+          "id": "20261130T110544Z-other-forecast-seats-958a054b",
+          "recorded_at_utc": "2026-11-30T11:05:44Z",
+          "change_type": "other",
+          "magnitude": "data-modifying",
+          "affects_outputs": true,
+          "semantic_revision": 70,
+          "provenance_revision": 70,
+          "summary": "Modelling inputs",
+          "files": [
+            "2025fed.txt"
+          ],
+          "scope": {
+            "all": false,
+            "elections": [
+              "2025fed"
+            ],
+            "parties": [],
+            "stages": []
+          }
         }
       ],
-      "provenance_revision": 69
+      "provenance_revision": 70
     }
   }
 }

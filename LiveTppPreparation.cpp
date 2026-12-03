@@ -223,7 +223,8 @@ void LiveV2::Election::prepareClassicPreferenceAccounts() {
             // A different finalist or a substantially unmatched count is never
             // evidence about preferences for this pair.
             if (!revised && countedCoalitionPair(original,coalitionFinalist(booth)))
-                LiveFpTpp::recordLocalTransfers(account,grouped(origins.fp),grouped(original));
+                LiveFpTpp::recordLocalTransfers(account,grouped(origins.fp),grouped(original),
+                    booth.preferenceReliability(booth.tppPreferencePrimaries(),original));
         }
     }
     classicPreferenceAccounts = std::move(accounts);
@@ -359,8 +360,8 @@ LivePartyConversion::MatchedAccount LiveV2::Election::matchedConversionAccount(i
         if (tppBoothMatchedPreferenceUnit(index) <= 0) continue;
         auto previous = historicalPreferenceTransfer(booth);
         if (!previous) continue;
-        double quality = booth.node.relevanceModifier*
-            LivePartialCount::historicalFlowReliability(previous->share());
+        double quality = booth.node.relevanceModifier * LivePartialCount::historicalFlowReliability(previous->share()) *
+            booth.preferenceReliability(booth.tppPreferencePrimaries(),booth.tppCount(natPartyIndex));
         int coalition = coalitionFinalist(booth);
         double offset = preferenceRateOffset(booth,false).value_or(0)/25+broadOffset;
         account.add(booth.tppPreferencePrimaries(),booth.tppCount(natPartyIndex),
@@ -746,7 +747,8 @@ double LiveV2::Election::tppBoothMatchedPreferenceUnit(int index) const {
     auto historical = historicalPreferenceTransfer(booth);
     if (!current || !historical) return 0;
     double reliability = n.relevanceModifier * LivePartialCount::historicalFlowReliability(historical->share());
-    return LiveTppComposition::matchedPreferenceUnit(current->votes, reliability);
+    return LiveTppComposition::matchedPreferenceUnit(current->votes, reliability *
+        booth.preferenceReliability(booth.tppPreferencePrimaries(),tcp));
 }
 
 void LiveV2::Election::appendTppBoothEvidence(int index, double referenceShift,
@@ -1047,6 +1049,7 @@ void LiveV2::Election::prepareCoalitionTcpForecasts(Results2::Election const& pr
                             double pool = LivePartialCount::total(donors);
                             double weight = LivePartialCount::tcpPreferenceMatchWeight(
                                 n.totalFpVotesCurrent(),LivePartialCount::total(tcp),pool);
+                            weight *= booth.preferenceReliability(n.fpVotesCurrent,tcp);
                             if (weight > 0) observations.push_back({booths.size(),p,
                                 coalitionSources(donors,pairFlows,natPartyIndex,generic),pool,
                                 transfer->received,weight});
@@ -1065,7 +1068,7 @@ void LiveV2::Election::prepareCoalitionTcpForecasts(Results2::Election const& pr
                 double const overlap = 1-displacedPrimaries(evidence->fp,n.fpVotesCurrent)/
                     LivePartialCount::total(evidence->fp);
                 observations.push_back({booths.size(),p,coalitionSources(donors,pairFlows,natPartyIndex,generic),
-                    pool,reachedLabor,overlap*overlap});
+                    pool,reachedLabor,overlap*overlap*booth.preferenceReliability(evidence->fp,evidence->tcp)});
             }
             identifySources(account.future);
             // Count the district's minor voters once, including those whose

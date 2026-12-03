@@ -12,7 +12,8 @@
 namespace {
 bool hasRecheckedPair(LiveInputRecovery::RecordStatuses const& statuses,
     std::string const& seat, LiveV2::Booth const& booth) {
-    auto role = booth.boothType == Results2::Booth::Type::Ppvc ? "ppvc" : "ordinary";
+    auto role = booth.voteType != Results2::VoteType::Ordinary ? "declaration" :
+        booth.boothType == Results2::Booth::Type::Ppvc ? "ppvc" : "ordinary";
     auto found = statuses.find(seat + "/" + role + "/" + booth.name);
     return found != statuses.end()
         && LiveInputRecovery::explicitlyRecheckedPair(found->second.first,found->second.second);
@@ -21,16 +22,17 @@ bool hasRecheckedPair(LiveInputRecovery::RecordStatuses const& statuses,
 
 void LiveV2::Election::preparePreferenceCorrections(LiveInputRecovery::RecordStatuses const& countStatuses) {
     // Compare the measured pairs behind the current forecast, including an
-    // original pair retained through an FP revision. No additional history or
-    // previous-election counts are needed; later snapshots were used only to
-    // calibrate the fixed correction mixture offline.
+    // original pair retained through an FP revision. Categories can be
+    // compared as soon as a matched batch arrives. All peers are current
+    // physical booths in the same district, counting the same finalists.
     auto const started = std::chrono::steady_clock::now();
     using json = nlohmann::json;
     auto prepared = std::make_shared<PreferenceCorrectionPreparation>();
     prepared->seats.resize(seats.size());
     prepared->countedTcp.resize(seats.size());
-    json diagnostic = {{"version", "live-preference-rechecking-4"},
+    json diagnostic = {{"version", "live-preference-rechecking-6"},
         {"size_response_votes", LivePreferenceCorrections::SizeResponseScale},
+        {"category_log_odds_scatter", LivePreferenceCorrections::CategoryLogOddsScatter},
         {"aggregate_samples", LivePreferenceCorrections::AggregateSamples},
         {"maximum_explicit_booths_per_seat", LivePreferenceCorrections::ExplicitBooths},
         {"calibration", "Shared Federal 2025 20 May fit: size-aware background rechecks and stronger regression-directed corrections"},
@@ -70,9 +72,8 @@ void LiveV2::Election::preparePreferenceCorrections(LiveInputRecovery::RecordSta
         state.classic = rawA == 0 && (rawB == 1 || rawB == natPartyIndex);
         state.partyA = state.classic ? 0 : mapParty(rawA);
         state.partyB = state.classic ? 1 : mapParty(rawB);
-        auto const& projected = state.classic ? seat.node.tppVotesProjected : seat.node.tcpVotesProjected;
-        if (!projected.contains(state.partyA) || !projected.contains(state.partyB)) continue;
         std::vector<LivePreferenceCorrections::Observation> observations;
+        std::vector<LivePreferenceCorrections::Observation> categories;
         std::map<int, double> otherTotals;
         std::map<std::size_t,LivePreferenceCorrections::MatchedCounts> matchedAccounts;
         for (int b : seat.booths) {
@@ -82,8 +83,9 @@ void LiveV2::Election::preparePreferenceCorrections(LiveInputRecovery::RecordSta
             // gets its own bounded draw below the turnout handoff. Do not also
             // fit an exceptional preference flow to that same booth account.
             if (booth.directionalRecheck) { exclude("directional_fp_tcp_revision"); continue; }
-            if (booth.voteType != Results2::VoteType::Ordinary
-                || (booth.boothType != Results2::Booth::Type::Normal && booth.boothType != Results2::Booth::Type::Ppvc)) {
+            bool const category = booth.voteType != Results2::VoteType::Ordinary;
+            if (booth.voteType == Results2::VoteType::Invalid) { exclude("different_reporting_service"); continue; }
+            if (!category && booth.boothType != Results2::Booth::Type::Normal && booth.boothType != Results2::Booth::Type::Ppvc) {
                 exclude("different_reporting_service"); continue;
             }
             // For split seats the common TPP uses each booth's accepted
@@ -111,20 +113,44 @@ void LiveV2::Election::preparePreferenceCorrections(LiveInputRecovery::RecordSta
             if (!(pool > 0)) { exclude("no_other_candidate_preferences"); continue; }
             double const gain = tcp.at(rawA) - fpA;
             if (gain < 0 || gain > pool) { exclude("tcp_contradicts_candidate_fp"); continue; }
-            observations.push_back({std::size_t(b), formal, fpA, fpB, 0, gain, booth.boothType == Results2::Booth::Type::Ppvc});
-            observations.back().recheckedReconciledPair = measured->recheckedReconciledPair;
-            observations.back().revisionLimits = measured->limits(rawA,opponent,n.fpVotesCurrent);
-            for (auto const& [p, v] : fp) if (p != rawA && p != opponent) otherTotals[p] += v;
+            bool const earlyCentre = booth.boothType == Results2::Booth::Type::Ppvc ||
+                booth.voteType == Results2::VoteType::Early || booth.voteType == Results2::VoteType::EvcEarly ||
+                booth.voteType == Results2::VoteType::PrePoll;
+            LivePreferenceCorrections::Observation row{std::size_t(b),formal,fpA,fpB,0,gain,earlyCentre};
+            row.recheckedReconciledPair = measured->recheckedReconciledPair;
+            row.revisionLimits = measured->limits(rawA,opponent,n.fpVotesCurrent);
+            if (category) {
+                categories.push_back(row);
+            } else {
+                observations.push_back(row);
+                for (auto const& [p, v] : fp) if (p != rawA && p != opponent) otherTotals[p] += v;
+            }
             matchedAccounts.emplace(std::size_t(b),*measured);
         }
         if (observations.empty()) continue;
         auto const largestOther = std::max_element(otherTotals.begin(), otherTotals.end(),
             [](auto const& a, auto const& b) { return a.second < b.second; })->first;
-        for (auto& observation : observations) {
+        auto setMinorMix = [&](LivePreferenceCorrections::Observation& observation) {
             auto const& fp = matchedAccounts.at(observation.booth).fp;
             if (fp.contains(largestOther)) observation.otherParty = fp.at(largestOther);
+        };
+        for (auto& observation : observations) setMinorMix(observation);
+        auto mixtures = LivePreferenceCorrections::prepare(observations);
+        // Every category uses the same independent physical-booth comparisons.
+        // It cannot influence their predictions or corroborate a second category.
+        for (auto& category : categories) {
+            setMinorMix(category);
+            if (auto mixture = LivePreferenceCorrections::prepareCategory(observations,category)) {
+                mixtures.push_back(*mixture);
+                auto const& batch = matchedAccounts.at(category.booth);
+                auto& booth = preparationBooths()[category.booth];
+                booth.categoryFlowCheck.emplace(batch.fp,batch.tcp,mixture->broadProbability);
+                if (booth.retainedClassic && booth.retainedClassic->preferenceEvidence) {
+                    auto& retained = *booth.retainedClassic;
+                    retained.preferenceEvidence->reliability = booth.preferenceReliability(retained.basis.fp,retained.basis.tcp);
+                }
+            }
         }
-        auto const mixtures = LivePreferenceCorrections::prepare(observations);
         auto const seed = RandomGenerator::mixKey(variabilityBaseSeed ^ 0x50726566436f7272ULL, s);
         state.distribution = LivePreferenceCorrections::compress(mixtures, seed);
         comparableBooths += mixtures.size();
@@ -150,6 +176,9 @@ void LiveV2::Election::preparePreferenceCorrections(LiveInputRecovery::RecordSta
                 {"broad_log_odds_scale", mixture.broadScale},
                 {"conditional_fraction_of_gap", mixture.fraction}, {"mean_revision_votes", mixture.expectedRevision},
                 {"explicit_mixture_draw", explicitDraw}});
+            auto const& booth = readBooths()[mixture.booth];
+            if (booth.voteType != Results2::VoteType::Ordinary)
+                seatDiagnostic["booths"].back()["vote_category"] = booth.name;
         }
         diagnostic["seats"].push_back(std::move(seatDiagnostic));
     }
@@ -180,10 +209,13 @@ void LiveV2::Election::applyPreferenceCorrections(int iterationIndex) {
     for (std::size_t s = 0; s < seats.size(); ++s) {
         auto const& state = preferenceCorrections->seats[s];
         if (state.distribution.aggregateRevisions.empty()) continue;
-        double const revision = LivePreferenceCorrections::draw(state.distribution, RandomGenerator::mixKey(iterationSeed, s));
         auto& n = seats[s].node;
         auto& counted = state.classic ? adjusted->tpp[s] : adjusted->tcp[s];
         auto& projected = state.classic ? n.tppVotesProjected : n.tcpVotesProjected;
+        // A published pair can differ from the pair the simulator can
+        // represent. Only transfer votes in a projection of those finalists.
+        if (!projected.contains(state.partyA) || !projected.contains(state.partyB)) continue;
+        double const revision = LivePreferenceCorrections::draw(state.distribution, RandomGenerator::mixKey(iterationSeed, s));
         if (state.classic) {
             // The turnout TPP account omits zero entries. A recheck may
             // still transfer votes to a finalist whose count was zero.

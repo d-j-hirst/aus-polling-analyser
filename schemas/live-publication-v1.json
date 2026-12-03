@@ -13,6 +13,10 @@
     "report": {
       "type": "object", "required": ["termCode", "seatNames", "seatPartyWinFrequencies"],
       "properties": {
+        "modelAdjustmentTimes": {
+          "type": "object",
+          "additionalProperties": {"type": "string", "format": "date-time"}
+        },
         "statewidePreferenceFlows": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/statewidePreferenceFlow"}}
       }
     },
@@ -143,6 +147,7 @@
       "required": ["forecast_id", "simulation", "origin", "source_time", "source_timezone", "delivered_at", "completed_at", "input_revision", "input_fingerprint", "source_fingerprint", "model_revision", "iterations"],
       "properties": {
         "forecast_id": {"type": "string", "pattern": "^(origin|f[0-9]{8})$"},
+        "revises_forecast_id": {"type": "string", "pattern": "^f[0-9]{8}$"},
         "simulation": {"type": ["string", "null"]}, "origin": {"type": "boolean"},
         "source_time": {"type": ["string", "null"], "format": "date-time"}, "source_timezone": {"type": "string"},
         "delivered_at": {"type": "string", "format": "date-time"}, "completed_at": {"type": "string", "format": "date-time"},

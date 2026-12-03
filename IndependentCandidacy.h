@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -97,19 +98,11 @@ inline bool hasKnownEmergingCandidate(
 	return independentCount > separatelyRepresented || observedEmergingCandidate;
 }
 
-// Classify FP shares for reporting, in percentage points of the seat's formal
-// vote. The threshold is supplied from the historical emergence parameters,
-// converted back from the model's transformed scale by the caller. Below it,
-// the candidate's ORIGINAL primary share belongs in Others, even if transfers
-// later allowed the candidate to reach the TCP or win. Do not change that TCP
-// result or the separate, named/prominent-independent slot.
-//
-// Unknown small candidates use this grouping before preferences as before.
-// Known candidates use it only after preferences and baseline candidate moments
-// have been recorded. A zero emerging entry then means no qualifying emerging
-// candidate in the FP report, not that a known person literally received zero
-// votes. Keeping the zero entry lets the histogram record that distinction
-// consistently; repeating the grouping cannot add the votes twice.
+// Group an emerging independent below the configured primary-share threshold.
+// Both values are percentages of district FP. The preference count uses this
+// for small anonymous candidates. The FP report also uses it for candidates still
+// in the emerging slot after resolving the live candidate's identity. A zero
+// in this slot tells the histogram that no emerging vote was reported in this draw.
 template<class Share>
 inline void mergeSmallEmergingFpIntoOthers(
 	std::map<int, Share>& primaryShares,
@@ -121,6 +114,22 @@ inline void mergeSmallEmergingFpIntoOthers(
 	if (primaryShare <= 0.0f || primaryShare >= emergenceThresholdPercent) return;
 	primaryShares[OthersIndex] += primaryShare;
 	emerging->second = 0.0f;
+}
+
+// Publish an observed principal independent's FP under the regular IND code.
+// Some draws used the emerging slot for the same person's counted votes. Move
+// that share before applying the threshold, so the same ballots never switch
+// between IND and Others solely because of their pre-count representation.
+// The caller supplies the IND code only when the live FP update used that alias.
+template<class Share>
+inline void classifyFpForReport(std::map<int, Share>& primaryShares,
+	double emergenceThresholdPercent, std::optional<int> observedIndependentFromEmerging)
+{
+	if (observedIndependentFromEmerging) {
+		auto emerging = primaryShares.extract(EmergingIndIndex);
+		if (emerging) primaryShares[*observedIndependentFromEmerging] += emerging.mapped();
+	}
+	mergeSmallEmergingFpIntoOthers(primaryShares, emergenceThresholdPercent);
 }
 
 } // namespace IndependentCandidacy

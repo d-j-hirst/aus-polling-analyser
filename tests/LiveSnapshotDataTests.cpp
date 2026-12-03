@@ -127,6 +127,33 @@ json snapshotDocument(
 	};
 }
 
+void checkUploadStatus()
+{
+	json receipt = {{"latest_forecast_id", "f00000371"},
+		{"last_receipt_at", "2026-12-01T10:04:50Z"},
+		{"forecasts", {{"origin", {{"accepted", true}}},
+					   {"f00000371", {{"accepted", true}}}}}};
+	auto status = [&] { return LiveSnapshot::formatUploadStatus("local", receipt); };
+	auto& forecasts = receipt.at("forecasts");
+	auto const acknowledged = status();
+	forecasts["f00000372"] = {{"accepted", false}, {"duplicate_of", "f00000371"}};
+	assert(status() == acknowledged +
+		"\nUpload held on local for f00000372: this feed was already uploaded as f00000371.");
+
+	// A later upload has its own clean acknowledgement. A genuinely pending
+	// older upload still needs attention even when a later one succeeded.
+	forecasts["f00000401"] = {{"accepted", true}};
+	receipt["latest_forecast_id"] = "f00000401";
+	auto const clear = status();
+	assert(clear.find("Last upload acknowledged by local server: ") != std::string::npos);
+	assert(clear.find("f00000371") == std::string::npos);
+	assert(clear.find("f00000372") == std::string::npos);
+	forecasts["f00000398"] = {{"accepted", false}, {"error", "Server unavailable"}};
+	assert(status() == clear + "\nUpload pending on local for f00000398: Server unavailable");
+	forecasts["f00000398"] = {{"accepted", true}};
+	assert(status() == clear);
+}
+
 void writeJson(std::filesystem::path const& path, json const& document)
 {
 	std::ofstream stream(path, std::ios::binary);
@@ -139,6 +166,7 @@ int main()
 {
 	using namespace LiveSnapshot;
 	auto const root = makeTempRoot();
+	checkUploadStatus();
 
 	assert(formatSnapshotTimestamp("20260402143211") == "26-04-02 14:32:11");
 	assert(formatCompletedAt("2026-09-04T19:48:52+10:00") == "04-09-26 19:48:52");

@@ -32,6 +32,13 @@ constexpr double BroadSize = .520532187574425;
 constexpr double MinimumFraction = .8093269894532144;
 constexpr double LogBroadScatter = -.22719181582595513;
 
+// Start with a common seat relationship between primary votes and preferences.
+// Eight comparable booths is the existing scale for blending local and seat
+// scatter below. We also use it as a modelling allowance for an early-voting
+// difference: a single other EVC should carry little weight against ordinary
+// booths, while a repeated difference across many centres can move the fit.
+constexpr double PeerSupportScale = 8;
+
 double logistic(double value) {
     return value >= 0 ? 1 / (1 + std::exp(-value))
         : std::exp(value) / (1 + std::exp(value));
@@ -105,7 +112,12 @@ Fit fitWithout(std::vector<Vector> const& x, std::vector<double> const& y,
     for (int iteration = 0; iteration < 12; ++iteration) {
         Matrix matrix{};
         Vector right{};
-        for (std::size_t j = 1; j < 4; ++j) matrix[j][j] = .1;
+        matrix[1][1] = matrix[2][2] = .1;
+        // An early centre supplies at most one booth's weight, regardless of
+        // its turnout. Pull only the early-voting offset towards zero with
+        // this stronger prior. The shared primary-vote relationships still
+        // use every available physical booth.
+        matrix[3][3] = PeerSupportScale;
         for (std::size_t i = 0; i < x.size(); ++i) {
             for (std::size_t j = 0; j < 4; ++j) {
                 right[j] += weights[i] * x[i][j] * y[i];
@@ -190,9 +202,8 @@ void moments(Mixture& mixture) {
             + mixture.backgroundProbability * background * background + mixture.broadProbability * broad * broad);
     }
 }
-} // namespace
-
-std::vector<Mixture> prepare(std::vector<Observation> const& observations) {
+std::vector<Mixture> prepareTargets(std::vector<Observation> const& observations,
+    std::size_t firstTarget, bool category) {
     // Preference share is within the non-finalists' FP pool. Primary share has
     // all formal votes as its parent, and minor-party mix has the preference
     // pool as its parent. They are regression predictors, not interchangeable
@@ -211,7 +222,7 @@ std::vector<Mixture> prepare(std::vector<Observation> const& observations) {
         weights.push_back(pool / (pool + 100));
     }
     std::vector<Mixture> result;
-    for (std::size_t i = 0; i < observations.size(); ++i) {
+    for (std::size_t i = firstTarget; i < observations.size(); ++i) {
         auto const& row = observations[i];
         Mixture mixture;
         mixture.booth = row.booth;
@@ -228,7 +239,11 @@ std::vector<Mixture> prepare(std::vector<Observation> const& observations) {
             mixture.revisionUpper = std::min(mixture.revisionUpper,limits.upper);
         }
         mixture.original = mixture.broadCentre = mixture.prediction = y[i];
-        double const logSize = std::log(row.formal / 1000);
+        // A large pooled category measures its own flow precisely, but
+        // extrapolating the booth-size odds to tens of thousands of ballots
+        // would make an ordinary category difference look like a count error.
+        double const fittedSize = category ? std::min(row.formal,SizeResponseScale) : row.formal;
+        double const logSize = std::log(fittedSize / 1000);
         double const share = logistic(y[i]);
         // Fit recheck magnitudes in votes, then map them into the bounded
         // preference share. Background scale adds to the routine allowance;
@@ -260,21 +275,45 @@ std::vector<Mixture> prepare(std::vector<Observation> const& observations) {
             for (double& value : deviations) value = std::abs(value - centre);
             double const nearby = std::max(.05, 1.4826 * weightedMedian(deviations, localWeights));
             double const support = std::accumulate(localWeights.begin(), localWeights.end(), 0.);
-            double const influence = support / (support + 8);
+            double const influence = support / (support + PeerSupportScale);
             mixture.scatter = std::sqrt(influence * nearby * nearby + (1 - influence) * fit.scatter * fit.scatter);
             Vector covarianceProduct{};
             for (std::size_t j = 0; j < 4; ++j) covarianceProduct[j] = dot(fit.covariance[j], x[i]);
             double const predictedShare = logistic(mixture.prediction);
-            double const samplingVariance = 1 / (mixture.pool * predictedShare * logistic(-mixture.prediction));
+            double const shareVariance = predictedShare * logistic(-mixture.prediction);
+            double samplingVariance = 1 / (mixture.pool * shareVariance);
             double const fittingVariance = fit.scatter * fit.scatter * dot(x[i], covarianceProduct);
             double const gap = mixture.prediction - y[i];
+            if (category) {
+                // The seat comparison itself is uncertain early in counting.
+                // A large postal return cannot make a handful of observed
+                // transfers at polling places into a precise reference.
+                double peerPool = 0;
+                for (std::size_t j = 0; j < firstTarget; ++j)
+                    peerPool += observations[j].formal - observations[j].fpA - observations[j].fpB;
+                samplingVariance += 1 / (peerPool * shareVariance);
+                mixture.scatter = std::hypot(mixture.scatter,CategoryLogOddsScatter);
+            } else if (row.ppvc) {
+                // Ordinary booths can establish a clear district pattern before
+                // we know how closely early voters follow it. Start with the
+                // same between-method allowance as a pooled early count. Reduce
+                // its variance as separate early centres report. Exclude this
+                // centre: its own ballot count measures its flow precisely but
+                // tells us nothing about variation between different centres.
+                double earlyPeerWeight = 0;
+                for (std::size_t j = 0; j < observations.size(); ++j) {
+                    if (j != i && observations[j].ppvc) earlyPeerWeight += weights[j];
+                }
+                double const borrowedFraction = PeerSupportScale / (PeerSupportScale + earlyPeerWeight);
+                mixture.scatter = std::hypot(mixture.scatter,CategoryLogOddsScatter * std::sqrt(borrowedFraction));
+            }
             mixture.discrepancy = std::abs(gap) / std::sqrt(mixture.scatter * mixture.scatter + samplingVariance + std::max(0., fittingVariance));
             double const squared = mixture.discrepancy * mixture.discrepancy;
             // Small booths supply weaker evidence, but size must not impose a
             // ceiling on the correction probability for a compelling error.
             // Reducing the odds allows increasingly strong discrepancies to
             // overcome that penalty, with no booth-size or score cutoff.
-            double const sizeOddsPenalty = std::log(-std::expm1(-row.formal / SizeResponseScale));
+            double const sizeOddsPenalty = std::log(-std::expm1(-fittedSize / SizeResponseScale));
             mixture.broadProbability = logistic(BroadIntercept + BroadSize * logSize
                 + BroadDiscrepancy * std::log1p(squared) + sizeOddsPenalty);
             mixture.fraction = MinimumFraction + (1 - MinimumFraction) * squared / (squared + 2.25);
@@ -294,12 +333,29 @@ std::vector<Mixture> prepare(std::vector<Observation> const& observations) {
         // routine rechecking; the residual probability leaves counts unchanged.
         // Sparse regressions need no minimum booth-count cutoff: ridge and
         // fitting uncertainty already limit their influence.
-        mixture.backgroundProbability = (1 - mixture.broadProbability) * backgroundChance;
-        mixture.routineProbability = (1 - mixture.broadProbability) * (1 - backgroundChance) * RoutineChance;
+        if (!category) {
+            // The routine and background components were fitted to physical
+            // booths. For categories introduce only the discrepancy-driven draw.
+            mixture.backgroundProbability = (1 - mixture.broadProbability) * backgroundChance;
+            mixture.routineProbability = (1 - mixture.broadProbability) * (1 - backgroundChance) * RoutineChance;
+        }
         moments(mixture);
         result.push_back(mixture);
     }
     return result;
+}
+} // namespace
+
+std::vector<Mixture> prepare(std::vector<Observation> const& observations) {
+    return prepareTargets(observations,0,false);
+}
+
+std::optional<Mixture> prepareCategory(std::vector<Observation> const& peers,
+    Observation const& category) {
+    if (peers.empty() || category.recheckedReconciledPair) return {};
+    auto comparison = peers;
+    comparison.push_back(category);
+    return prepareTargets(comparison,peers.size(),true).front();
 }
 
 SeatDistribution compress(std::vector<Mixture> const& mixtures, std::uint64_t seed) {

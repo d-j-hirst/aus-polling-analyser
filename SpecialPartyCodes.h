@@ -17,6 +17,10 @@ const int EmergingPartyIndex = -3;
 const int CoalitionPartnerIndex = -4; // Placeholder for live-automatic 
 const int InvalidPartyIndex = -100000; // for situations where we want to explicitly say this shouldn't match any index
 
+// One otherwise unmodelled registered party can be shown separately when it
+// reaches this percentage of the district's formal first preferences.
+inline constexpr double EmergingPartyThresholdPercent = 8.;
+
 // A prominent independent or a named centrist candidate can draw tactical
 // primary votes from one major party. Several small candidates can together
 // exceed the same FP threshold without any one of them attracting tactical

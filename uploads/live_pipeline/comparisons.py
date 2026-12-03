@@ -141,6 +141,7 @@ def summary(numerical, run_folder=None):
             medians[key] = levels['50']
         statewide['preference_flow_medians'] = medians
     return {'forecast_id': numerical['forecast_id'], 'source_time': numerical['source_time'],
+            'revises_forecast_id': numerical.get('revises_forecast_id'),
             'input_revision': numerical['input_revision'], 'origin': numerical.get('origin', False),
             'iterations': numerical.get('iterations'),
             'seats': seats, 'statewide': statewide,
@@ -233,6 +234,13 @@ def simulation_context(numerical, run_folder, medians):
                 chances[party] = {str(n): 100 * sum(counts[n:]) / simulations for n in (median, median + 1)}
     return {'election': numerical['report'].get('termCode'), 'conditional_wins': result,
             'chance_at_least_seats': chances}
+
+
+def shared_victorian_three_counts(analysis):
+    """The two applied samples identify the build that also changed Emerging Party and EVC checks."""
+    shared = {row['district'] for row in analysis.get('preference_count_observations', [])
+              if row.get('shared_with_other_districts') is True}
+    return {'Williamstown', 'Ivanhoe'} <= shared
 
 
 def preference_count_observations(analysis):
@@ -349,6 +357,8 @@ def evidence(numerical, run_folder=None):
     # describes their use in simulation draws. Only the former can establish
     # new counting without changed FP/TCP totals (for example a Finniss 4CP).
     result['manual_count_observations'] = preference_count_observations(analysis)
+    if numerical.get('run_id') == '2026vic-live':
+        result['shared_victorian_three_counts'] = shared_victorian_three_counts(analysis)
     district_settings = {s['name']: s for s in analysis.get('seats', [])}
     independent_parties = [p for p, abbr in pairs(numerical['report'].get('partyAbbr', {})).items()
                            if abbr == 'IND' and int(p) >= 0]
@@ -781,6 +791,11 @@ def compare(current, previous, history, current_evidence, previous_evidence, zer
             events.append({'id': f'e{len(events)}', 'kind': kind,
                            'before': previous_evidence.get(kind), 'after': current_evidence.get(kind)})
     counts = count_changes(previous_evidence, current_evidence)
+    same_feed_revision = current.get('revises_forecast_id') == previous['forecast_id']
+    if same_feed_revision:
+        # The published ballots are identical. Reclassifying a party or a
+        # counting venue in the model cannot add commission ballots.
+        counts = {'known': True, 'changed_votes': 0}
     # A correction followed by a restoration must not be labelled "no counting"
     # just because the endpoints match. Saved interval accounts cover such
     # changes without rereading all historical booth diagnostics per window.
@@ -813,7 +828,7 @@ def compare(current, previous, history, current_evidence, previous_evidence, zer
             'close_tcp_counts': leads, 'replacement_tcp_counts': replacements,
             'rule_early_party_counts': count_context.early_party_pair_counts(
                 original_before, current_evidence, details, current['parties']),
-            'booth_changes': booth_changes(events, counts.get('known', False)),
+            'booth_changes': booth_changes([] if same_feed_revision else events, counts.get('known', False)),
             'statewide': {side: {k:v for k,v in item['statewide'].items() if k != 'preference_flow_medians'}
                           for side, item in [('before', previous), ('after', current)]}}
     # The largest earlier booth can explain why a second substantial return
@@ -922,8 +937,9 @@ def comparisons(current, summaries, load_evidence, config, load_summary=None):
             # is the same immutable evidence for all of them.
             if not cache:
                 current_evidence = load_evidence(current['forecast_id'])
-            history = [s for s in earlier if anchor.get('origin') or
-                       not s.get('origin') and instant(s['source_time'], zone) >= instant(anchor['source_time'], zone)]
+            history = [s for s in earlier if anchor.get('origin') or not s.get('origin') and
+                       (instant(s['source_time'], zone), s['forecast_id']) >=
+                       (instant(anchor['source_time'], zone), identity)]
             complete_anchor = load_summary(identity) if load_summary else anchor
             continuing_pairs = tcp_reporting.continuing_realigned_pairs(complete_anchor, current, earlier)
             cache[identity] = compare(current, complete_anchor, history,
@@ -1280,6 +1296,41 @@ def _selected_evidence(events, order, seats, replacements):
     return included
 
 
+def preference_sample_updates(events):
+    """Describe changes in imported preference evidence at the two forecast endpoints.
+
+    Transfer shares use the pool of ballots from excluded candidates. A complete
+    three-way tally also gives the number of formal ballots covered, including
+    each survivor's own first preferences. Neither total dates the counting.
+    """
+    samples = {}
+    for event in events:
+        observed = event.get('after') or {}
+        if (event['kind'] == 'manual_count_observations' and event.get('changed_votes')
+                and observed.get('flow_percent') and observed.get('sampled_preference_ballots')):
+            sample = {
+                'description': observed.get('sample'), 'preference_ballots': observed['sampled_preference_ballots'],
+                'sources': list(observed.get('sampled_first_preferences', {})),
+                'destination_percent': observed['flow_percent'], 'revised': bool(event.get('before')),
+                'use_in_simulations_confirmed': event.get('sample_used_in_draws', False)}
+            totals = observed.get('sampled_candidate_totals', {})
+            if len(totals) == 3 and totals.keys() == observed['flow_percent'].keys():
+                sample['formal_ballots'] = sum(totals.values())
+                earlier = (event.get('before') or {}).get('sampled_candidate_totals', {})
+                if earlier.keys() == totals.keys():
+                    sample['previous_formal_ballots'] = sum(earlier.values())
+                # A full three-way tally includes the survivors' own primaries.
+                # The two lowest totals identify the contest for second on
+                # these ballots, even when a third party won most transfers.
+                leaders = sorted(totals, key=totals.get, reverse=True)
+                first, second, third = leaders
+                if totals[first] > totals[second] > totals[third]:
+                    sample['second_place'] = {'ahead': second, 'behind': third,
+                                              'votes': totals[second] - totals[third]}
+            samples[event['seat']] = sample
+    return samples
+
+
 def prompt_packet(current, comparison):
     """Supply a bounded selection of district details and an all-seat overview."""
     count_changes_by_seat = {}
@@ -1288,6 +1339,8 @@ def prompt_packet(current, comparison):
         if event.get('seat') and event.get('changed_votes', 0):
             seat = event['seat']
             count_changes_by_seat[seat] = count_changes_by_seat.get(seat, 0)+event['changed_votes']
+            if event['kind'] != 'booths':
+                continue
             totals = observed_changes.setdefault(seat, {'affected_votes': 0, 'fp_net_change': 0, 'tcp_net_change': 0})
             totals['affected_votes'] += event['changed_votes']
             for field, quantity in [('fp_votes_current', 'fp_net_change'), ('tcp_votes_current', 'tcp_net_change')]:
@@ -1306,31 +1359,9 @@ def prompt_packet(current, comparison):
     matched_ids = {identity for t in transfers for identity in t['evidence_ids']}
     events = [e for e in comparison['evidence'] if e['id'] not in matched_ids
               and (e['kind'] in ('statewide', 'category_biases', 'regions') or e.get('seat') in selected)]
-    # A preference sample counts transfers from specified sources to three or
-    # more survivors. Preserve its reported shares and coverage together. The
-    # estimated candidate vote totals used to detect revisions are not exact
-    # ballot counts and would give the writer a misleading second version.
-    samples = {}
-    for event in events:
-        observed = event.get('after') or {}
-        if (event['kind'] == 'manual_count_observations' and event.get('changed_votes')
-                and observed.get('flow_percent') and observed.get('sampled_preference_ballots')):
-            sample = {
-                'description': observed.get('sample'), 'preference_ballots': observed['sampled_preference_ballots'],
-                'sources': list(observed.get('sampled_first_preferences', {})),
-                'destination_percent': observed['flow_percent'], 'revised': bool(event.get('before')),
-                'use_in_simulations_confirmed': event.get('sample_used_in_draws', False)}
-            totals = observed.get('sampled_candidate_totals', {})
-            if len(totals) == 3 and totals.keys() == observed['flow_percent'].keys():
-                # A full three-way tally includes the survivors' own primaries.
-                # The two lowest totals identify the contest for second on
-                # these ballots, even when a third party won most transfers.
-                leaders = sorted(totals, key=totals.get, reverse=True)
-                first, second, third = leaders
-                if totals[first] > totals[second] > totals[third]:
-                    sample['second_place'] = {'ahead': second, 'behind': third,
-                                              'votes': totals[second] - totals[third]}
-            samples[event['seat']] = sample
+    # The forecast can incorporate counts published before this update. Keep
+    # those imports available even if the district misses the movement shortlist.
+    samples = preference_sample_updates(comparison['evidence'])
     if samples:
         events = [e for e in events if not (e.get('seat') in samples
                   and e['kind'] in ('manual_preferences', 'manual_count_observations'))]

@@ -29,6 +29,9 @@ struct CurrentFile {
 	bool jointFpTrial = false;
 	// Manual snapshot comparisons can turn off the standard LIB/NAT booth estimate.
 	bool adjustTransferredCoalition = true;
+	// An official live run can receive a separate preference count after the
+	// latest feed. Replays leave this empty to use only evidence available then.
+	std::optional<std::string> preferenceEvidenceThrough = std::nullopt;
 };
 
 // Direct live inputs have no selected capture. They and ordinary watched

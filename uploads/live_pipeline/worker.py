@@ -214,7 +214,11 @@ class Processor:
                 prior_calls = summaries[-1].get('seat_calls', {}) if summaries else {}
                 full['seat_calls'] = seat_alerts.active_calls(full, evidence, prior_calls)
                 full['booth_warnings'] = evidence.get('booth_warnings', {})
-                if summaries:
+                if 'shared_victorian_three_counts' in evidence:
+                    full['shared_victorian_three_counts'] = evidence['shared_victorian_three_counts']
+                if numerical.get('revises_forecast_id'):
+                    full['count_activity_since_previous'] = {'known': True, 'changed_votes': 0}
+                elif summaries:
                     previous = read(self.folder/'packages'/summaries[-1]['forecast_id']/'evidence.json.gz')
                     earlier = self.load_summary(summaries[-1]['forecast_id'])
                     before, after, _ = tcp_reporting.reporting_views(previous, evidence,
@@ -298,6 +302,7 @@ class Processor:
         if (body.get('frozen') is not True or body.get('schema_version') != 1 or
                 body['run'] != public_run(self.config) or forecast['forecast_id'] != folder.name or
                 forecast['source_time'] != source_time or forecast.get('source_fingerprint') != numerical.get('source_fingerprint') or
+                forecast.get('revises_forecast_id') != numerical.get('revises_forecast_id') or
                 any(forecast[key] != numerical[key] for key in ('input_revision', 'input_fingerprint', 'iterations', 'completed_at'))):
             raise ValueError(f'Frozen publication does not match its numerical handoff at {path}.')
         digest = fingerprint(body)
@@ -363,6 +368,14 @@ class Processor:
                     if self.local_trial:
                         mechanical[window]['commentary_decision'] = 'disabled'
                         continue
+                    if numerical.get('revises_forecast_id') == group['reference_forecast_id']:
+                        mechanical[window]['commentary_decision'] = 'revised_forecast'
+                        # A manually imported count may be the reason to
+                        # recalculate even when the commission feed is identical.
+                        samples = comparisons.preference_sample_updates(group['evidence'])
+                        if samples:
+                            mechanical[window]['reported_preference_samples'] = samples
+                        continue
                     mechanical[window]['commentary_decision'] = activity.decision(group, self.minimum_count_change)
                     if mechanical[window]['commentary_decision'] != 'request':
                         continue
@@ -393,6 +406,8 @@ class Processor:
             for window, group in mechanical.items():
                 local_text = activity.notice(group, window)
                 if local_text:
+                    if local_text['kind'] == 'revised_forecast':
+                        rule_commentary.add_revision_movements(local_text, group, current)
                     results[window] = local_text
             # Several windows can use the same reference and therefore the
             # same request. Only distinct comparisons can reuse this overview.
@@ -442,6 +457,45 @@ class Processor:
         self.publish_status(status)
         return dict(status, updated_at=utc())
 
+    def victorian_adjustment_time(self, numerical, summary):
+        """Date the website's December changes from the first forecast that used them."""
+        if numerical['run_id'] != '2026vic-live' or numerical.get('origin'):
+            return None
+
+        def archive_confirms(record):
+            snapshot = comparisons.diagnostic_path(record, self.folder)
+            if snapshot:
+                archive = comparisons.analysis_path_for_snapshot(snapshot)
+                if archive.is_file():
+                    return comparisons.shared_victorian_three_counts(comparisons.load_json(archive))
+            return False
+
+        # After an uploader upgrade, some forecasts from the new simulator may
+        # already be frozen. Recover the first timestamp from their saved evidence
+        # without rewriting those releases. Normally the preceding publication
+        # already carries the date and no older archive needs to be opened.
+        earlier = sorted((i for i in self.summary_index if i < numerical['forecast_id']), reverse=True)
+        if earlier:
+            previous = self.folder/'packages'/earlier[0]/'publication.json'
+            compact = self.summary_index[earlier[0]]
+            if 'adjustment_time' not in compact and previous.is_file():
+                prior = read(previous)['report'].get('modelAdjustmentTimes', {})
+                compact['adjustment_time'] = prior.get('sharedThreeCandidateCounts')
+            if compact.get('adjustment_time'):
+                return compact['adjustment_time']
+        confirmed = summary.get('shared_victorian_three_counts')
+        if not (archive_confirms(numerical) if confirmed is None else confirmed):
+            return None
+        first = numerical
+        for identity in earlier:
+            record = read(self.folder/'packages'/identity/'numerical.json')
+            if not archive_confirms(record):
+                break
+            first = record
+        if first.get('revises_forecast_id'):
+            return comparisons.instant(first['completed_at'], 'UTC').isoformat()
+        return comparisons.instant(first['source_time'], self.config['timezone']).isoformat()
+
     def release(self, folder, numerical, mechanical, results):
         if (folder/'ready-publication.json').exists():
             return
@@ -453,9 +507,12 @@ class Processor:
         metadata['source_timezone'] = self.config['timezone']
         metadata['simulation'] = numerical.get('simulation')
         metadata['model_revision'] = numerical.get('model_revision', numerical['input_revision'])
+        if numerical.get('revises_forecast_id'):
+            metadata['revises_forecast_id'] = numerical['revises_forecast_id']
         for group in mechanical.values():
             # A restart can resume a comparison prepared by an older worker.
             group.pop('seat_changes', None)
+            group.pop('reported_preference_samples', None)
             if group.get('reference_source_time'):
                 group['reference_source_time'] = comparisons.instant(group['reference_source_time'], self.config['timezone']).isoformat()
             flow_reference = group.get('statewide_preference_changes')
@@ -483,6 +540,9 @@ class Processor:
                 results[window] = dict(results[window], seat_call_changes=group['seat_call_changes'])
         summary = self.load_summary(numerical['forecast_id'])
         report = dict(numerical['report'])
+        adjustment_time = self.victorian_adjustment_time(numerical, summary)
+        if adjustment_time:
+            report['modelAdjustmentTimes'] = {'sharedThreeCandidateCounts': adjustment_time}
         if self.local_category_display and summary.get('vote_category_deviations'):
             report['voteCategoryDeviations'] = summary['vote_category_deviations']
         if summary.get('seat_calls'):
@@ -501,3 +561,5 @@ class Processor:
         atomic(folder/'publication.json', payload)
         atomic(folder/'ready-publication.json', {'schema_version': 1,
                'forecast_id': numerical['forecast_id'], 'sha256': fingerprint(payload)})
+        if self.config['run_id'] == '2026vic-live' and folder.name in self.summary_index:
+            self.summary_index[folder.name]['adjustment_time'] = adjustment_time

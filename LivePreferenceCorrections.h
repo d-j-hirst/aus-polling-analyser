@@ -97,8 +97,30 @@ struct SeatDistribution {
 constexpr std::size_t AggregateSamples = 1024;
 constexpr std::size_t ExplicitBooths = 4;
 constexpr double SizeResponseScale = 1000;
+// Extra scatter in the log odds of transferred preferences when using physical
+// booths to check a vote category or an early centre. Around an even split the
+// full allowance is roughly 7.4 pp in addition to the seat's own scatter.
+// For an early centre it tapers as other early centres supply more evidence.
+// A conservative modelling allowance checked against archived counts, not a
+// fitted probability of a reporting error. See docs/live-turnout.md.
+constexpr double CategoryLogOddsScatter = .30;
+
+struct CategoryFlowCheck {
+    LivePartialCount::Counts fp, tcp;
+    double correctionProbability;
+    // Discount only the observed flow which produced the warning. A retained
+    // earlier pair, or another matched FP cohort, is separate evidence.
+    double reliability(LivePartialCount::Counts const& sourceFp, LivePartialCount::Counts const& sourceTcp) const {
+        return sourceFp == fp && sourceTcp == tcp ? 1-correctionProbability : 1.;
+    }
+};
 
 std::vector<Mixture> prepare(std::vector<Observation> const& observations);
+// Score a matched category from its first report. Use only physical booths
+// in its seat as peers. Allow extra variation because postal, absent and
+// other category voters may preference differently even with similar FP.
+std::optional<Mixture> prepareCategory(std::vector<Observation> const& peers,
+    Observation const& category);
 SeatDistribution compress(std::vector<Mixture> const& mixtures, std::uint64_t seed);
 double draw(SeatDistribution const& distribution, std::uint64_t seed);
 

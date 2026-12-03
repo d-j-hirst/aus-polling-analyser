@@ -359,6 +359,8 @@ std::string formatCompletedAt(std::string_view completedAt);
 // Watcher deliveries and server receipts are absolute times; older deliveries
 // omit the UTC suffix. Feed timestamps without a suffix use the election clock.
 std::string formatWatcherLocalTime(std::string_view instant);
+// Format one server's saved receipts for the GUI, including any outstanding upload.
+std::string formatUploadStatus(std::string const& destination, nlohmann::json const& receipt);
 std::string formatCommissionTime(std::string_view source, std::string_view electionZone);
 std::string formatRunSelectorLabel(SnapshotRecord const& record);
 std::string formatStatusLine(LoadResult const& result);

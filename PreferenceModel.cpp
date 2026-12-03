@@ -479,6 +479,71 @@ Rankings expandRecipient(Rankings const& rankings, int recipient, Shares const& 
 	return expanded;
 }
 
+// Move a share of one ballot order, leaving the rest of its ballots in place.
+// The candidate being promoted crosses the intervening names, whose order
+// relative to one another stays the same.
+void promoteIndependent(Rankings& rankings, std::size_t index,
+	std::size_t current, std::size_t earlier, double shareToMove)
+{
+	Ranking promoted = rankings[index];
+	std::rotate(promoted.order.begin() + earlier, promoted.order.begin() + current,
+		promoted.order.begin() + current + 1);
+	promoted.fraction *= shareToMove;
+	rankings[index].fraction -= promoted.fraction;
+	rankings.push_back(std::move(promoted));
+}
+
+// The Greens' existing comparison with the Coalition supplies the starting
+// position of a named independent. Among ballots already ranking them ahead
+// of the Coalition but behind One Nation, move three quarters ahead of One
+// Nation. The 91.8% Greens flow to the independent over One Nation in Farrer
+// in 2026 supports a stronger split, while the partial move retains local
+// variation and leaves both candidates' comparisons with the Coalition intact.
+void preferIndependentOverOneNation(Rankings& rankings, int independent, int oneNation,
+	int liberal, std::optional<int> national)
+{
+	std::size_t const originalSize = rankings.size();
+	for (std::size_t i = 0; i < originalSize; ++i) {
+		auto const& order = rankings[i];
+		auto const independentPlace = position(order, independent);
+		auto const oneNationPlace = position(order, oneNation);
+		if (oneNationPlace < independentPlace && independentPlace < position(order, liberal) &&
+			(!national || independentPlace < position(order, *national))) {
+			promoteIndependent(rankings, i, independentPlace, oneNationPlace, 0.75);
+		}
+	}
+}
+
+// VS voters often prefer Labor, the Greens or a like-minded independent to
+// the Coalition. A recorded exclusion can place Labor and Greens but leave
+// the independent's position undetermined. Use a half-weight assumption for
+// a centrist or left independent in that gap. In that half, put them just
+// ahead of the highest-ranked Coalition or One Nation candidate. A Labor or
+// Greens candidate already ahead of those opponents stays ahead. The other
+// half keeps the existing placements and their uncertainty.
+void preferIndependentOnSocialistBallots(Rankings& rankings, Shares const& weights, int independent,
+	std::optional<int> oneNation, std::optional<int> coalition, std::optional<int> distinctNational)
+{
+	if (oneNation && position(rankings.front(), *oneNation) == rankings.front().order.size()) {
+		rankings = expandRecipient(rankings, *oneNation, weights);
+	}
+	if (position(rankings.front(), independent) == rankings.front().order.size()) {
+		rankings = expandRecipient(rankings, independent, weights);
+	}
+	std::size_t const originalSize = rankings.size();
+	for (std::size_t i = 0; i < originalSize; ++i) {
+		auto const& order = rankings[i];
+		auto const independentPlace = position(order, independent);
+		std::size_t opponentPlace = order.order.size();
+		for (auto opponent : {oneNation, coalition, distinctNational}) {
+			if (opponent) opponentPlace = std::min(opponentPlace, position(order, *opponent));
+		}
+		if (opponentPlace < independentPlace) {
+			promoteIndependent(rankings, i, independentPlace, opponentPlace, 0.50);
+		}
+	}
+}
+
 // Some voters give a named minor party less support against particular
 // opponents than its usual ideological position suggests. Start from this
 // draw's ordinary placement probabilities. For each opponent, count only
@@ -903,6 +968,11 @@ std::optional<Model> Model::load(std::istream& input, Roles roles,
 	std::sort(mainRoles.begin(), mainRoles.end());
 	if (mainRoles.front() < 0 || std::adjacent_find(mainRoles.begin(), mainRoles.end()) != mainRoles.end()) {
 		throw std::invalid_argument("The preference model needs distinct registered parties for Labor, Liberal, Greens, independent and any separate Nationals or One Nation role.");
+	}
+	auto const socialists = partyCodes.find("VS");
+	if (socialists != partyCodes.end() && socialists->second >= 0 &&
+		!std::binary_search(mainRoles.begin(), mainRoles.end(), socialists->second)) {
+		model.victorianSocialists = socialists->second;
 	}
 
 	// Five fitted choices specify the rankings between three other parties.
@@ -1547,17 +1617,17 @@ std::vector<Ranking> Model::coreRankings(Source const& source, int coalition,
 // still standing at the time. Update that part of the ranking, retaining
 // the classic TPP split and the chances of other candidates ranking ahead
 // of the entire observed group. The same adjusted orders then serve every
-// exclusion, including counts with a different group of survivors.
-void Model::applyHistoricalTransfer(Rankings& rankings, Shares const& weights, int district,
+// exclusion. Return whether the historical group was available on this ballot.
+bool Model::applyHistoricalTransfer(Rankings& rankings, Shares const& weights, int district,
 	int source, int independent, Shares const& primaries, ElectionDraw const& election,
 	bool namedIndependentMatches, std::uint64_t localSeed) const
 {
 	auto const& transfers = contexts.at(static_cast<std::size_t>(district)).historicalTransfers;
 	auto found = transfers.find(source);
 	if (found == transfers.end() && source == independent) found = transfers.find(roles.independent);
-	if (found == transfers.end()) return;
+	if (found == transfers.end()) return false;
 	auto const& observation = found->second;
-	if (observation.weight == 0.0 || (observation.usesNamedIndependent && !namedIndependentMatches)) return;
+	if (observation.weight == 0.0 || (observation.usesNamedIndependent && !namedIndependentMatches)) return false;
 
 	Shares historicalVotes;
 	for (auto const& [historicalId, votes] : observation.destinations) {
@@ -1565,10 +1635,10 @@ void Model::applyHistoricalTransfer(Rankings& rankings, Shares const& weights, i
 		// The old round does not say where an absent recipient's ballots go.
 		// For an outside source with only a National candidate on the current
 		// ballot, the Liberal ranking slot stands for that National candidate.
-		if (share(primaries, candidate) <= 0.0) return;
+		if (share(primaries, candidate) <= 0.0) return false;
 		if (candidate == roles.national && share(primaries, roles.liberal) == 0.0 &&
 			source != roles.liberal && source != roles.national) candidate = roles.liberal;
-		if (!weights.contains(candidate)) return;
+		if (!weights.contains(candidate)) return false;
 		historicalVotes.emplace(candidate, votes);
 	}
 	for (auto const& recipient : historicalVotes) {
@@ -1652,6 +1722,7 @@ void Model::applyHistoricalTransfer(Rankings& rankings, Shares const& weights, i
 			rankings[i].fraction = std::min(1.0, adjusted);
 		}
 	}
+	return true;
 }
 
 // Use the observed final split of this donor's ballots to place the returning
@@ -1800,6 +1871,13 @@ std::vector<Model::SourceProfile> Model::buildSourceProfiles(int district,
 		auto const found = std::ranges::find(ballot, party, &Source::id);
 		return found != ballot.end() && found->primary > 0.0 ? &*found : nullptr;
 	};
+	// A named independent can be compared with the historical examples. An
+	// unnamed or second independent, or one specifically classified as right
+	// leaning, keeps the ordinary placement for these donors.
+	bool const comparableIndependent = context.namedIndependent && namedIndependentMatches &&
+		!context.rightIndependent && !hasAdditionalIndependent && independent == roles.independent;
+	auto const oneNationOnBallot = roles.oneNation && findOnBallot(*roles.oneNation) ? roles.oneNation : std::nullopt;
+	bool const coalitionOnBallot = findOnBallot(roles.liberal) || (roles.national && findOnBallot(*roles.national));
 	Source const* incumbent = nullptr;
 	bool const independentIncumbent = context.incumbentUsesIndependentPreferences;
 	if (context.incumbent && (context.leftIndependent || !context.incumbentPairHistory.empty() ||
@@ -2100,9 +2178,34 @@ std::vector<Model::SourceProfile> Model::buildSourceProfiles(int district,
 				source.id, 212, election, localSeed);
 			rankings = expandRecipient(rankings, roles.greens, weights, RecipientComparison{roles.labor, ahead});
 		}
-		if (!context.historicalTransfers.empty()) {
+		bool const appliedHistoricalTransfer = !context.historicalTransfers.empty() &&
 			applyHistoricalTransfer(rankings, weights, district, source.id, independent, primaries,
 				election, namedIndependentMatches, localSeed);
+		// A local count involving this independent or a direct comparison with
+		// them takes precedence over evidence borrowed from other contests.
+		// An old exclusion without the independent can still supply the other
+		// candidates' relative order before filling in the independent's place.
+		if (comparableIndependent && (source.id == roles.greens || source.id == victorianSocialists)) {
+			auto const history = context.historicalTransfers.find(source.id);
+			bool const observedExclusion = appliedHistoricalTransfer && history != context.historicalTransfers.end() &&
+				history->second.usesNamedIndependent;
+			bool const observedPair = applyPairHistory && incumbent && incumbent->id == independent &&
+				std::ranges::any_of(majorOpponents, [&](Source const* opponent) {
+					return opponent && context.incumbentPairHistory.contains({source.id, opponent->id});
+				});
+			if (!observedExclusion && !observedPair && !context.additionalFlows.contains({source.id, independent})) {
+				auto const distinctNational = explicitCoalitionPartners ? roles.national : std::nullopt;
+				if (source.id == roles.greens && oneNationOnBallot) {
+					if (position(rankings.front(), independent) == rankings.front().order.size()) {
+						rankings = expandRecipient(rankings, independent, weights);
+					}
+					preferIndependentOverOneNation(rankings, independent, *oneNationOnBallot, roles.liberal, distinctNational);
+				}
+				else if (source.id == victorianSocialists && (coalitionOnBallot || oneNationOnBallot)) {
+					auto const coalition = coalitionOnBallot ? std::optional{roles.liberal} : std::nullopt;
+					preferIndependentOnSocialistBallots(rankings, weights, independent, oneNationOnBallot, coalition, distinctNational);
+				}
+			}
 		}
 		// Apply this only to a donor's generic placement for a candidate
 		// on the ballot. A district-specific direct placement, including an
@@ -2221,8 +2324,8 @@ std::map<Pair, Shares> Model::sharedPairRates(int district, std::span<Source con
 // preference effects fixed. Draw a small set of alternative DISTRICT
 // rankings and choose one according to how closely it explains the observed
 // transfers. A single draw then supplies all exclusions and the final TCP.
-// This updates the district only, without feeding the sample back into the
-// statewide or cross-district preference estimates.
+// This step conditions the source district. Comparable three-way evidence
+// for other districts is prepared separately in addThreeWayEvidence.
 std::vector<Model::SourceProfile> Model::conditionOnCountObservation(std::vector<SourceProfile> profiles,
 	PreparedCountObservation const& observation, int district, std::span<Source const> ballot,
 	Shares const& primaries, CoalitionPreference::Leakage leakage, bool dual, bool classicAvailable,
@@ -2311,11 +2414,129 @@ std::vector<Model::SourceProfile> Model::conditionOnCountObservation(std::vector
 	return profiles;
 }
 
+bool Model::addThreeWayEvidence(SharedThreeWay& shared, int district,
+	PreparedCountObservation const& observation, std::span<Source const> sources,
+	double laborTpp, bool namedIndependentMatches) const
+{
+	// Only a complete count for three identifiable parties can describe the
+	// same contest elsewhere. An independent's ballot identity is local.
+	if (observation.candidateTotals.size() != 3 || observation.flows.size() != 3
+		|| !observation.flows.contains(roles.labor)
+		|| observation.firstPreferences.empty() || observation.ballots <= 0) return false;
+	int coalition = roles.liberal;
+	if (!observation.flows.contains(coalition)) {
+		if (!roles.national || !observation.flows.contains(*roles.national)) return false;
+		coalition = *roles.national;
+	}
+	auto third = std::find_if(observation.flows.begin(),observation.flows.end(),
+		[&](auto const& entry) { return entry.first != roles.labor && entry.first != coalition; });
+	if (third == observation.flows.end() || third->first < 0 || third->first == roles.independent
+		|| third->first == roles.national || std::any_of(sources.begin(),sources.end(),
+			[&](Source const& s) { return s.id == third->first && s.additionalIndependent; })) return false;
+	std::array const trio{roles.labor,coalition,third->first};
+	Shares primaries, rates;
+	for (auto const& source : sources) primaries[source.id] = source.primary;
+	for (int id : trio) if (share(primaries,id) <= 0. || !observation.candidateTotals.contains(id)) return false;
+	for (auto [id,n] : observation.firstPreferences) if (n > 0 && share(primaries,id) <= 0.) return false;
+	double const lib = share(primaries,roles.liberal);
+	double const nat = roles.national ? share(primaries,*roles.national) : 0.;
+	bool const dual = lib > 0 && nat > 0;
+	CoalitionPreference::Leakage leakage{};
+	if (dual) {
+		double const exchange = MajorPartyFpMath::ClassicPartnerLeakageRate * std::min(lib,nat);
+		leakage = {exchange/lib,exchange/nat,false};
+	}
+	ClassicCheck check;
+	if (!matchClassicTpp(sources,roles,primaries.at(roles.labor),dual ? leakage.reference(lib,nat) : 0.,
+		laborTpp,rates,check)) return false;
+
+	// Average over ranking draws for the actual mix of sampled donor ballots.
+	// This small deterministic integration runs once per sample per forecast;
+	// it needs neither a previous snapshot nor a second election simulation.
+	constexpr int draws = 128;
+	std::array<double,2> first{}, aboveOtherMajor{};
+	for (int n=0; n<draws; ++n) {
+		auto profiles = buildSourceProfiles(district,sources,primaries,leakage,.5,dual,true,rates,
+			drawElection(RandomGenerator::mixKey(0x3c9eULL,n)),Sensitivity::None,namedIndependentMatches);
+		for (auto const& profile : profiles) {
+			double const ballots = share(observation.firstPreferences,profile.id);
+			if (ballots <= 0.) continue;
+			auto one = std::span(&profile,1);
+			auto split = allocateBallots(trio,one,roles,.5);
+			auto classic = allocateBallots(Pair{roles.labor,coalition},one,roles,.5);
+			double const weight = ballots/(observation.ballots * draws * profile.primary);
+			for (int m=0; m<2; ++m) {
+				first[m] += weight * split[m];
+				aboveOtherMajor[m] += weight * classic[m];
+			}
+		}
+	}
+	// Ten points of between-district uncertainty constitutes one district's
+	// weight. Smaller samples and larger supplied uncertainty earn less.
+	double sampling = 0.;
+	for (auto [id,p] : observation.flows) sampling = std::max(sampling,p*(1-p)/observation.ballots);
+	double const sd = std::max(.10,observation.outsideFlowSd);
+	double const weight = .01/(sd*sd + sampling);
+	auto& movement = shared[trio];
+	double const fraction = weight/(movement.weight+weight);
+	for (int m=0; m<2; ++m) {
+		double const gap = observation.flows.at(trio[m])-first[m];
+		// A major can only gain from third-first ballots already ranking that
+		// major above its rival. This bound preserves the accepted classic TPP.
+		double const available = aboveOtherMajor[m]-first[m];
+		double const toThird = first[m] > 0 ? std::clamp(-gap/first[m],0.,1.) : 0.;
+		double const toMajor = available > 0 ? std::clamp(gap/available,0.,1.) : 0.;
+		movement.towardsThird[m] = std::lerp(movement.towardsThird[m],toThird,fraction);
+		movement.towardsMajor[m] = std::lerp(movement.towardsMajor[m],toMajor,fraction);
+	}
+	movement.weight += weight;
+	return true;
+}
+
+// Apply borrowed evidence only when these three candidates actually survive.
+// Each transferred ballot keeps its original major-party order. Remember how
+// moving the third candidate up or down changed both possible non-classic
+// final pairs for that donor, so the same ballots reach the eventual TCP.
+struct ThreeWayCarry {
+	int third;
+	std::map<int,Shares> gainAgainst; // opponent -> donor -> signed gain to third, in district FP fractions
+};
+static std::optional<ThreeWayCarry> applySharedThreeWay(SharedThreeWay const& shared,
+	std::vector<int> const& survivors, auto const& profiles, Roles const& roles,
+	double nationalIncoming, std::vector<double>& totals)
+{
+	for (auto const& [trio,movement] : shared) {
+		if (!std::is_permutation(trio.begin(),trio.end(),survivors.begin(),survivors.end())) continue;
+		ThreeWayCarry carry{trio[2],{}};
+		std::array<std::size_t,3> index{};
+		for (int i=0; i<3; ++i) index[i] = std::find(survivors.begin(),survivors.end(),trio[i])-survivors.begin();
+		for (auto const& profile : profiles) {
+			if (std::find(trio.begin(),trio.end(),profile.id) != trio.end()) continue;
+			auto one = std::span(&profile,1);
+			auto first = allocateBallots(trio,one,roles,nationalIncoming);
+			auto classic = allocateBallots(Pair{trio[0],trio[1]},one,roles,nationalIncoming);
+			for (int m=0; m<2; ++m) {
+				double const toThird = first[m]*movement.towardsThird[m];
+				double const toMajor = std::max(0.,classic[m]-first[m])*movement.towardsMajor[m];
+				totals[index[m]] += toMajor-toThird;
+				totals[index[2]] += toThird-toMajor;
+				double const aboveThird = allocateBallots(Pair{trio[m],trio[2]},one,roles,nationalIncoming)[0];
+				// Some ballots with the other major first also preferred this
+				// major to third. Promoting third to first flips that pair too.
+				carry.gainAgainst[trio[m]][profile.id] = toThird-toMajor +
+					std::max(0.,aboveThird-first[m])*movement.towardsThird[1-m];
+			}
+		}
+		return carry;
+	}
+	return {};
+}
+
 CountResult Model::count(int district, std::span<Source const> sources,
 	double laborTpp, double nationalIncoming, ElectionDraw const& election, Sensitivity sensitivity,
 	bool reportFinalSources, bool namedIndependentMatches, PreparedCountObservation const* observation,
 	std::optional<ThreeCandidateCountContext> countContext,
-	std::optional<CoalitionPreference::Leakage> partnerLeakage) const
+	std::optional<CoalitionPreference::Leakage> partnerLeakage, SharedThreeWay const* sharedThree) const
 {
 	CountResult result;
 	result.laborTpp = laborTpp;
@@ -2367,6 +2588,7 @@ CountResult Model::count(int district, std::span<Source const> sources,
 		// a pairing or discard the draw. Use the ordinary count in this case.
 		result.jointThreeCandidateIncompatible = true;
 		observation = nullptr;
+		sharedThree = nullptr; // Its own evidence must not return via another district.
 	}
 	bool const matchTpp = classicAvailable && sensitivity != Sensitivity::WithoutClassicTppMatching;
 	Shares classicRates;
@@ -2400,12 +2622,24 @@ CountResult Model::count(int district, std::span<Source const> sources,
 	// Restart each stage from original first preferences and allocate the
 	// original ballots of all excluded sources. Only the surviving set
 	// changes. An inherited ballot therefore keeps its own source ranking.
+	std::optional<ThreeWayCarry> carry;
 	while (candidates.size() > 2) {
-		auto const totals = allocateBallots(candidates, profiles, roles, nationalIncoming);
+		auto totals = allocateBallots(candidates, profiles, roles, nationalIncoming);
+		if (sharedThree && !observation && sensitivity == Sensitivity::None && candidates.size()==3)
+			carry = applySharedThreeWay(*sharedThree,candidates,profiles,roles,nationalIncoming,totals);
 		auto const lowest = std::min_element(totals.begin(), totals.end());
 		candidates.erase(candidates.begin() + (lowest - totals.begin()));
 	}
-	auto const totals = allocateBallots(candidates, profiles, roles, nationalIncoming);
+	auto totals = allocateBallots(candidates, profiles, roles, nationalIncoming);
+	Shares firstCandidateChange;
+	if (carry && (candidates[0] == carry->third || candidates[1] == carry->third)) {
+		bool const first = candidates[0] == carry->third;
+		for (auto [donor,gain] : carry->gainAgainst[candidates[first ? 1 : 0]]) {
+			firstCandidateChange[donor] = first ? gain : -gain;
+			totals[0] += firstCandidateChange[donor];
+			totals[1] -= firstCandidateChange[donor];
+		}
+	}
 	auto validTotal = [](double value) { return value >= -Roundoff && value <= 1.0 + Roundoff; };
 	if (!validTotal(totals[0]) || !validTotal(totals[1]) ||
 		std::abs(totals[0] + totals[1] - 1.0) > TotalTolerance) {
@@ -2436,7 +2670,7 @@ CountResult Model::count(int district, std::span<Source const> sources,
 		for (auto const& profile : profiles) {
 			auto votes = allocateBallots(candidates,std::span(&profile,1),roles,nationalIncoming);
 			result.finalSources.push_back({profile.id,profile.primary,
-				std::clamp(votes[0]/profile.primary,0.0,1.0)});
+				std::clamp((votes[0]+share(firstCandidateChange,profile.id))/profile.primary,0.0,1.0)});
 		}
 	}
 	result.status = Status::Compared;

@@ -4,7 +4,7 @@
   "folder": ".",
   "description": "Authored polling, election, modelling and seat-analysis inputs.",
   "created_at_utc": "2026-07-23T23:19:50Z",
-  "updated_at_utc": "2026-11-27T23:46:55Z",
+  "updated_at_utc": "2026-12-01T11:24:09Z",
   "categories": {
     "election_catalogue": {
       "description": "Known elections and their polling periods.",
@@ -88,12 +88,12 @@
         "poll-data-*.csv"
       ],
       "exclude_patterns": [],
-      "semantic_revision": 112,
+      "semantic_revision": 114,
       "files": {
         "poll-data-fed.csv": {
-          "sha256": "7b3190c6f541379ac21c2b75aa4ec2915b23c8902bbda2d0ad0f15727b97035d",
-          "size_bytes": 287865,
-          "recorded_mtime_utc": "2026-11-24T23:19:00.824950Z"
+          "sha256": "31fd7797af8ed8ddb7e072aed180572f97d23b2a416464541ca946966dda8775",
+          "size_bytes": 288007,
+          "recorded_mtime_utc": "2026-12-01T11:22:45.714609Z"
         },
         "poll-data-nsw.csv": {
           "sha256": "39eab1d795b7f07131f00bce0516e4f8a29cd11af8516d6b65fc7fd0595e109f",
@@ -2704,9 +2704,51 @@
             "parties": [],
             "stages": []
           }
+        },
+        {
+          "id": "20261130T110446Z-new_polling-raw-poll-data-c322673c",
+          "recorded_at_utc": "2026-11-30T11:04:46Z",
+          "change_type": "new_polling",
+          "magnitude": "data-modifying",
+          "affects_outputs": true,
+          "semantic_revision": 113,
+          "provenance_revision": 113,
+          "summary": "Morgan poll",
+          "files": [
+            "poll-data-fed.csv"
+          ],
+          "scope": {
+            "all": false,
+            "elections": [
+              "2028fed"
+            ],
+            "parties": [],
+            "stages": []
+          }
+        },
+        {
+          "id": "20261201T112409Z-new_polling-raw-poll-data-84251c7a",
+          "recorded_at_utc": "2026-12-01T11:24:09Z",
+          "change_type": "new_polling",
+          "magnitude": "data-modifying",
+          "affects_outputs": true,
+          "semantic_revision": 114,
+          "provenance_revision": 114,
+          "summary": "YouGov poll",
+          "files": [
+            "poll-data-fed.csv"
+          ],
+          "scope": {
+            "all": false,
+            "elections": [
+              "2028fed"
+            ],
+            "parties": [],
+            "stages": []
+          }
         }
       ],
-      "provenance_revision": 112
+      "provenance_revision": 114
     },
     "poll_model_configuration": {
       "description": "Party coverage, discontinuities and sampling settings used by fp_model.py.",

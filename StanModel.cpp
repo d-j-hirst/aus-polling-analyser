@@ -1432,6 +1432,15 @@ bool StanModel::dumpGeneratedData(std::string const& filename) const {
 	}
 	std::ofstream file(filename, std::ios::binary);
 	if (!file) return false;
+	writePreparedData(file, true);
+	return bool(file);
+}
+
+void StanModel::writeForecastInputs(std::ostream& output) const {
+	writePreparedData(output, false);
+}
+
+void StanModel::writePreparedData(std::ostream& file, bool includeGeneratedSummaries) const {
 	
 	// Define helper lambdas for serialization
 	auto writeString = [&file](const std::string& str) {
@@ -1557,8 +1566,13 @@ bool StanModel::dumpGeneratedData(std::string const& filename) const {
 	// Write support series (rawSupport, adjustedSupport, tppSupport)
 	writeSupportSeries(rawSupport);
 	writeSeries(rawTppSupport);
-	writeSupportSeries(adjustedSupport);
-	writeSeries(tppSupport);
+	// The saved model cache includes simulated summaries. The live watcher
+	// identifies the evidence and parameters from which draws are generated,
+	// so preparing the same model again does not itself create a publication.
+	if (includeGeneratedSummaries) {
+		writeSupportSeries(adjustedSupport);
+		writeSeries(tppSupport);
+	}
 	
 	// Write modelled polls
 	writeModelledPolls(modelledPolls);
@@ -1593,7 +1607,6 @@ bool StanModel::dumpGeneratedData(std::string const& filename) const {
 	file.write(reinterpret_cast<const char*>(&readyForProjection), 
 			   sizeof(readyForProjection));
 	
-	return bool(file);
 }
 
 bool StanModel::loadGeneratedData(

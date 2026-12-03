@@ -99,40 +99,122 @@ double splitCountedCandidate(LiveData::VoteCountAccount const& account, double g
         value(*account.counted, candidate), value(*account.projected, candidate));
 }
 
-// The live forecast estimates the combined Others FP before deciding how much
-// of it a single emerging party or independent could hold. The pre-election
-// draw supplies that split for outstanding votes and returns with no candidate
-// breakdown. For counted votes with identities, each emerging slot can at most
-// represent the best-polling single remaining candidate of its own kind.
-// A named or separately integrated independent has already received their own
-// ballots and is excluded by isGroupedCandidate.
-template<class IsGroupedCandidate>
+// Estimate how much of the grouped draw belongs to one registered party.
+// Counted ballots fix each candidate's minimum. Even the most favourable
+// possible assignment of every other available ballot must reach 8% before
+// it is worth estimating how the uncounted group might split.
+template<class IsGroupedCandidate, class PriorNoise>
+double estimateEmergingParty(double pool, double partyFraction, double identifiedShare,
+    double largestCounted, double pctPerVote, LiveData::VoteCountAccount const& raw,
+    LiveData::FpIntegrationInformation const& information, IsGroupedCandidate isGroupedCandidate,
+    double carrierQuantile, double evidenceQuantile, PriorNoise priorNoise) {
+    double const upper = std::min(pool, largestCounted + pool - identifiedShare);
+    if (upper < EmergingPartyThresholdPercent) return 0.;
+    auto sizes = information.groupedStartingSize;
+    for (auto const* ledger : {raw.counted,raw.projected})
+        for (auto const& [id,votes] : *ledger)
+            if (id >= 0 && isGroupedCandidate(id)) sizes.try_emplace(id,2.);
+    std::erase_if(sizes,[&](auto const& v) { return v.first < 0 || !isGroupedCandidate(v.first); });
+    auto eligible = [](int id) { return id >= 0 && id < LiveData::IndependentPartyIdOffset; };
+    // A possible pre-election breakout belongs to one registered party.
+    // The same draw chooses its identity throughout the replay. Other
+    // candidates share the ordinary prior, with the prototype's 0.6
+    // log-scale spread around their relative historical or default sizes.
+    double eligibleSize = 0., baselineTotal = 0., countedTotal = 0., remainingTotal = 0.;
+    for (auto [id,size] : sizes) if (eligible(id)) eligibleSize += size;
+    if (eligibleSize == 0.) return 0.;
+    double choice = carrierQuantile * eligibleSize;
+    std::optional<int> carrier;
+    for (auto& [id,size] : sizes) {
+        if (eligible(id) && !carrier && (choice -= size) <= 0.) carrier = id;
+        size *= std::exp(.60*priorNoise(id));
+        baselineTotal += size;
+        double const counted = value(*raw.counted,id);
+        countedTotal += counted;
+        remainingTotal += std::max(0.,value(*raw.projected,id)-counted);
+    }
+    // A feed can leave some already-counted Others ballots unidentified.
+    // Their group total is fixed but they still need a candidate allocation.
+    double const unallocated = std::max(0.,pool-countedTotal*pctPerVote);
+    // Each scenario's projected remainder already includes the estimated
+    // mix of outstanding ordinary, early and declaration votes. Pool its
+    // evidence with the prior on the log scale. Use one precision weight
+    // for the composition so all parts still sum to the same group total.
+    std::vector<double> variances;
+    for (auto [id,size] : sizes) {
+        auto v = information.count.logOddsVariance.find(id);
+        if (v != information.count.logOddsVariance.end()) variances.push_back(v->second);
+    }
+    std::sort(variances.begin(),variances.end());
+    double const variance = variances.empty() ? .55*.55 : variances[variances.size()/2];
+    double const priorVariance = .60*.60 * information.evidenceGate;
+    double const weight = priorVariance > 0 ? priorVariance/(priorVariance+variance) : 0.;
+    double sum = 0.;
+    for (auto& [id,size] : sizes) {
+        double const baseline = size/baselineTotal*(1-partyFraction) + (carrier == id ? partyFraction : 0.);
+        double const remaining = std::max(0.,value(*raw.projected,id)-value(*raw.counted,id));
+        double const local = (remaining+.5)/(remainingTotal+.5*sizes.size());
+        size = std::exp(std::lerp(std::log(std::max(ShareFloor,baseline)),std::log(local),weight));
+        sum += size;
+    }
+    double qualified = 0.;
+    for (auto [id,size] : sizes) if (eligible(id)) {
+        double const fixed = value(*raw.counted,id)*pctPerVote;
+        double const candidate = fixed + unallocated*size/sum;
+        if (candidate >= EmergingPartyThresholdPercent) qualified = std::max(qualified,candidate);
+    }
+    // The opening forecast can contain an emerging party without specifying
+    // which ballot line it represents. Keep that possibility in early draws
+    // according to how little evidence we have about candidate identities.
+    // An actual crossing takes precedence; it needs no confirmation from a prior.
+    double const fixedFraction = identifiedShare / pool;
+    double const recognition = std::lerp(weight, 1., fixedFraction);
+    if (largestCounted >= EmergingPartyThresholdPercent || evidenceQuantile < recognition)
+        return std::min(pool, qualified);
+    return std::min(pool * partyFraction, upper);
+}
+
+// Repartition the simulated Others total without changing turnout or any
+// named candidate. Retain accepted ballots for each grouped ballot identity
+// and divide only the remainder. As evidence replaces the opening forecast,
+// the largest party whose own projected FP reaches 8% of the district vote
+// receives the single emerging slot in the exclusion count.
+template<class IsGroupedCandidate, class PriorNoise>
 void restoreAnonymousFpShares(std::map<int,double>& integrated, std::map<int,double> const& prior,
-    LiveData::VoteCountAccount const& raw, bool groupEmergingIndependent, IsGroupedCandidate isGroupedCandidate) {
+    LiveData::VoteCountAccount const& raw, bool groupEmergingIndependent, IsGroupedCandidate isGroupedCandidate,
+    LiveData::FpIntegrationInformation const& information, double carrierQuantile, double evidenceQuantile,
+    PriorNoise priorNoise) {
     if (!integrated.contains(OthersIndex)) return;
     double const partyPrior = value(prior, EmergingPartyIndex);
     double const indPrior = groupEmergingIndependent ? value(prior, EmergingIndIndex) : 0.;
-    if (partyPrior <= 0 && indPrior <= 0) return;
     double const totalPrior = value(prior, OthersIndex) + partyPrior + indPrior;
-    double turnout = 0., identified = 0., largestParty = 0., largestIndependent = 0.;
+    double turnout = 0., identified = 0., largestIndependent = 0., largestParty = 0.;
     for (auto const& [id, votes] : *raw.projected) turnout += votes;
     for (auto const& [id, votes] : *raw.counted) {
         if (id < 0 || !isGroupedCandidate(id)) continue;
         identified += votes;
-        auto& largest = id >= LiveData::IndependentPartyIdOffset ? largestIndependent : largestParty;
-        largest = std::max(largest, votes);
+        if (id >= LiveData::IndependentPartyIdOffset) largestIndependent = std::max(largestIndependent,votes);
+        else largestParty = std::max(largestParty,votes);
     }
     double const pool = integrated.at(OthersIndex);
     double const pctPerVote = turnout > 0. ? 100. / turnout : 0.;
     double const identifiedShare = std::min(pool, identified * pctPerVote);
-    auto singleCandidateShare = [&](double candidatePrior, double largestCount) {
-        double fraction = candidatePrior / totalPrior;
-        return (pool - identifiedShare) * fraction
-            + std::min(identifiedShare * fraction, largestCount * pctPerVote);
-    };
-    double const emergingParty = singleCandidateShare(partyPrior, largestParty);
-    double const emergingInd = singleCandidateShare(indPrior, largestIndependent);
-    if (partyPrior > 0.) integrated[EmergingPartyIndex] = emergingParty;
+    double const indFraction = totalPrior > 0 ? indPrior / totalPrior : 0.;
+    double emergingInd = (pool-identifiedShare)*indFraction +
+        std::min(identifiedShare*indFraction,largestIndependent*pctPerVote);
+    double const partyFraction = totalPrior > 0 ? partyPrior/totalPrior : 0.;
+    double emergingParty = pool*partyFraction;
+
+    // A zero feed or a feed reporting only an undifferentiated Others total
+    // cannot identify a breakout. Preserve the pre-count draw in that case.
+    bool const reportedZeroForRoster = information.reportedFormal > 0 && !information.groupedStartingSize.empty()
+        && value(*raw.counted, OthersIndex) == 0.;
+    if (turnout > 0 && (identified > 0 || reportedZeroForRoster)) {
+        emergingParty = estimateEmergingParty(pool, partyFraction, identifiedShare, largestParty*pctPerVote,
+            pctPerVote, raw, information, isGroupedCandidate, carrierQuantile, evidenceQuantile, priorNoise);
+        emergingInd = std::min(emergingInd,pool-emergingParty);
+    }
+    if (partyPrior > 0. || emergingParty > 0.) integrated[EmergingPartyIndex] = emergingParty;
     if (indPrior > 0.) integrated[EmergingIndIndex] = emergingInd;
     integrated[OthersIndex] = std::max(0., pool - emergingParty - emergingInd);
 }

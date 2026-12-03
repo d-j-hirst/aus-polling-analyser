@@ -207,6 +207,9 @@ private:
 	std::vector<double> pairingShiftFraction;
 	std::vector<Party::Id> seatWinner;
 	std::vector<ShareByPartyIndex> seatFpVoteShare;
+	// Which live FP draws hold a counted principal independent in the
+	// emerging slot until the preference count is complete.
+	std::vector<bool> countedIndependentInEmergingSlot;
 	std::vector<std::pair<std::pair<int, int>, double>> seatTcpVoteShare;
 	std::vector<double> nationalsShare; // Nationals' share of the LIB/NAT vote
 	// Preference rates from the accepted FP pass. The low-primary safeguard
