@@ -30,7 +30,7 @@ public:
 		RegionBase, RegionPolls, RegionMix, RegionMixParameters,
 		RegionTppDeviations, RegionOnDeviations, RegionOnDeviationsLowercase,
 		PreferenceModel, CoalitionPreferenceHistory, OneNationDistrictFp, GroupedFpPriors, SoftPairingEvidence,
-		IndicativePreferenceHistory, LiveMethodRevision
+		IndicativePreferenceHistory, LiveMethodRevision, GroupedPreferenceEvidence
 	};
 
 	// seatContents is the text already consumed by seat import, not another read.
@@ -44,6 +44,7 @@ public:
 	bool reusableWith(SimulationInputs const& other) const;
 	std::string contentIdentity() const;
 	std::string const& path(File file) const;
+	bool has(File file) const { return paths.contains(file); }
 	std::istringstream open(std::string const& path) const;
 
 private:

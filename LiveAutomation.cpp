@@ -753,7 +753,7 @@ std::optional<Capture> Session::ingest(Reader const& reader,
         if (settings.at("kind") == "live") {
             // The feed clock still dates the votes. Independently published
             // preference samples are eligible up to the start of the live run.
-            auto cutoff = Timestamp::now().formatIsoUtc() + "Z";
+            auto cutoff = Timestamp::now().formatIsoUtcMilliseconds();
             if (ledger.contains("in_flight")) {
                 auto const& attempt = ledger.at("in_flight");
                 if (attempt.at("hash") == newest->hash && attempt.value("input_revision","") == revision())

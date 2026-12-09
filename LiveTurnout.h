@@ -28,6 +28,7 @@ struct SeatComposition {
     Counted fp, tpp, tcp;
     Projected projectedFp, projectedTpp, projectedTcp;
     double fpConfidence = 0, tppConfidence = 0, tcpConfidence = 0;
+    bool officialFp = false; // The distribution has settled FP while transfers can still change.
 };
 struct Projection {
     Projected fp, tpp, tcp;

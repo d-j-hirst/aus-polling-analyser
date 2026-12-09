@@ -226,6 +226,7 @@ void SimulationIteration::reset()
 	liveClassicSources.clear();
 	classicTppContributions.clear();
 	preferenceComparisons.clear();
+	distributionProjections.clear();
 	preferenceElection.reset();
 	preferenceDrawIssue.clear();
 	iterationOverallTpp = 0.0;
@@ -622,6 +623,9 @@ int SimulationIteration::runIteration()
 	// the combined results into the report used for subsequent forecast export.
 	std::lock_guard<std::mutex> lock(recordMutex);
 	recordIterationResults();
+	for (auto const& [district, rounds] : distributionProjections)
+		for (auto const& round : rounds)
+			recordedRun.distributionProjections[district][round.people].add(round);
 	if (run.isLiveAutomatic()) {
 		for (auto const& [s,scenario] : coalitionScenarios) {
 			auto& summary = recordedRun.coalitionMatchupSummaries[s];
@@ -4338,7 +4342,7 @@ void SimulationIteration::recombineLiveCoalition(int seatIndex)
 void SimulationIteration::incorporateLiveSeatFp(int seatIndex)
 {
 	auto const& seat = run.seatLookup.seat(seatIndex);
-	auto final = liveElection->getFinalSeatResult(seat.name);
+	auto final = liveElection->getOfficialPrimaries(seat.name);
 	if (final) {
 		// A completed official district count replaces the whole prior draw,
 		// including anonymous-candidate tails. Preserve the simulator's temporary
@@ -4481,11 +4485,26 @@ void SimulationIteration::determineSeatFinalResult(int seatIndex)
 			auto second = std::next(first);
 			double total = first->second + second->second;
 			seatTcpVoteShare[seatIndex] = {{first->first, second->first}, double(100 * first->second / total)};
-			seatWinner[seatIndex] = final->winner.value_or(first->second > second->second ? first->first : second->first);
+			if (final->tpp.contains(Mp::One) && final->tpp.contains(Mp::Two)) {
+				double continuing = final->tpp.at(Mp::One) + final->tpp.at(Mp::Two);
+				if (continuing > 0.) partyOneNewTppMargin[seatIndex] = 100.*final->tpp.at(Mp::One)/continuing - 50.;
+			}
+			bool firstWins = first->second > second->second;
+			if (!final->winner && first->second == second->second) {
+				// The TCP is known even if the commission has yet to resolve a tie.
+				firstWins = variabilityUniform(0., 1., seatIndex, 0, uint32_t(VariabilityTag::LiveManualOverrides)) < .5;
+			}
+			seatWinner[seatIndex] = final->winner.value_or(firstWins ? first->first : second->first);
 			return;
 		}
 	}
 	using PartyVotes = std::pair<int, double>;
+	auto const* official = run.isLiveAutomatic() ? liveElection->getOfficialPrimaries(seat.name) : nullptr;
+	auto distribution = official && official->distribution && official->distribution->distributionStarted
+		? official->distribution.get() : nullptr;
+	auto target = distribution ? LiveData::distributionTarget(*distribution,
+		liveElection->getSeatVoteCountAccount(seat.name,LiveData::CountKind::Tcp)) : std::nullopt;
+	auto const officialPair = official ? official->finalists : std::nullopt;
 	auto partyVoteLess = [](PartyVotes const& a, PartyVotes const& b) {
 		return a.second < b.second;
 	};
@@ -4524,7 +4543,7 @@ void SimulationIteration::determineSeatFinalResult(int seatIndex)
 	bool const knownEmergingCandidate = IndependentCandidacy::hasKnownEmergingCandidate(
 		run.indCount[seatIndex], separateIndependentPresent, observedEmergingCandidate);
 	double mergedIndependent = 0.0;
-	if (!knownEmergingCandidate) {
+	if (!knownEmergingCandidate && !official) {
 		double const emergingBefore = run.preferenceModel ?
 			getAt(seatFpVoteShare[seatIndex], EmergingIndIndex, 0.0) : 0.0;
 		IndependentCandidacy::mergeSmallEmergingFpIntoOthers(
@@ -4538,7 +4557,7 @@ void SimulationIteration::determineSeatFinalResult(int seatIndex)
 		auto const* information = liveElection && run.isLiveAutomatic()
 			? liveElection->getSeatFpIntegrationInformation(seat.name) : nullptr;
 		if (information) secondaryIndependent = information->secondaryIndependent;
-		countSeatPreferences(seatIndex, mergedIndependent, secondaryIndependent, information);
+		countSeatPreferences(seatIndex, mergedIndependent, secondaryIndependent, information, distribution, target);
 		if (run.preferenceModel->isActive()) {
 			auto rankingPair = integrateRankingFinalPair(seatIndex, livePrincipalProxy, secondaryIndependent);
 			if (rankingPair) {
@@ -4560,6 +4579,12 @@ void SimulationIteration::determineSeatFinalResult(int seatIndex)
 			// reason for the fallback. Rejecting the draw could bias results.
 		}
 	}
+	if (distribution) {
+		auto final=continueWithoutRankedPreferences(seatIndex,*distribution,target);
+		if (hasNationalsVotesToRestore(seatIndex)) assignNationalsVotes(seatIndex);
+		recordSeatFinalPair(seatIndex,final);
+		return;
+	}
 	for (auto const& partyVote : seatFpVoteShare[seatIndex]) {
 		if (partyVote.second == 0.0) continue;
 		if (partyVote.first == OthersIndex) {
@@ -4570,7 +4595,7 @@ void SimulationIteration::determineSeatFinalResult(int seatIndex)
 			originalVoteShares.push_back(partyVote);
 		}
 	}
-	if (originalVoteShares.size() < 2) {
+	if (originalVoteShares.size() < 2 && !officialPair) {
 		throw InvalidIteration();
 	}
 	accumulatedVoteShares = originalVoteShares;
@@ -4843,6 +4868,30 @@ void SimulationIteration::determineSeatFinalResult(int seatIndex)
 		}
 	};
 
+	// Elections without a usable ranked count use their usual two-candidate
+	// transfer rates for the official pair. Start from the published primaries,
+	// then incorporate any matching booth evidence while the final TCP is open.
+	if (officialPair) {
+		if (hasNationalsVotesToRestore(seatIndex)) assignNationalsVotes(seatIndex);
+		int const a = (*officialPair)[0], b = (*officialPair)[1];
+		std::vector<PartyVotes> pair{{a,getAt(primaries,a,0.)},{b,getAt(primaries,b,0.)}};
+		std::vector<PartyVotes> other;
+		for (auto const& entry : primaries)
+			if (entry.first != a && entry.first != b && entry.second > 0.) other.push_back(entry);
+		allocateVotes(pair, other);
+		double const total = pair[0].second + pair[1].second;
+		if (!(total > 0)) throw InvalidIteration();
+		double share = 100. * pair[0].second / total;
+		if (a == Mp::One && (b == Mp::Two || b == run.natPartyIndex)) share = partyOneNewTppMargin[seatIndex] + 50.;
+		TcpPair topTwo{{a,share},{b,100.-share}};
+		if (topTwo.first.second > topTwo.second.second) std::swap(topTwo.first,topTwo.second);
+		integrateLiveTcpPair(seatIndex,topTwo,livePrincipalProxy);
+		applyTransferredNonClassicTcp(seatIndex,topTwo);
+		if (!validSeatFinalPair(topTwo)) throw InvalidIteration();
+		recordSeatFinalPair(seatIndex,topTwo);
+		return;
+	}
+
 	// Check the actual Liberal/National candidates before any shortcut based on
 	// a combined Coalition pile can confirm the wrong pair. This uses private
 	// copies and the same allocator/draws, leaving the ordinary combined count
@@ -5012,6 +5061,51 @@ void SimulationIteration::determineSeatFinalResult(int seatIndex)
 	recordSeatFinalPair(seatIndex, topTwo);
 }
 
+// Use the first 2,048 iterations for reporting transfer expectations. This
+// bounds work under the shared reporting lock and does not change any draw.
+// Only the path actually used to count the district contributes projections.
+std::vector<PublishedPiles::RoundProjection>* SimulationIteration::reportDistributionRounds(int seatIndex)
+{
+	if (iterationIndex >= 2048) return nullptr;
+	auto& rounds = distributionProjections[seatIndex];
+	rounds.clear();
+	return &rounds;
+}
+
+SimulationIteration::TcpPair SimulationIteration::continueWithoutRankedPreferences(int seatIndex,
+	PublishedPiles::District const& distribution, std::optional<PublishedPiles::Target> target)
+{
+	// In a project without active ranked preferences (or an unusable
+	// source draw), keep every published holding. Estimate lower choices
+	// by FP strength and proximity, with the same local TCP constraint.
+	// The operator sees when these less informative rankings were needed.
+	recordedRun.recordWarning(SimulationRun::WarningCategory::DistrictDistribution,iterationIndex,
+		run.seatLookup.seat(seatIndex).name + ": using FP and ideological proximity for remaining transfers because ranked preferences are unavailable.");
+	PublishedPiles::Engine engine(RandomGenerator::mixKey(variabilityBaseSeed,
+		RandomGenerator::mixKey(iterationIndex,seatIndex)));
+	auto const& people=distribution.candidates;
+	auto sample=[&](int origin, PublishedPiles::Engine& stream) {
+		PublishedPiles::Order order(people.size());
+		std::iota(order.begin(),order.end(),0);
+		std::vector<double> arrival(people.size());
+		for (size_t i=0; i<people.size(); ++i) {
+			// As a fallback assumption each step of ideological separation halves
+			// the attraction of an otherwise equally popular continuing candidate.
+			int distance=std::abs(getAt(partyIdeologies,people[i].source,2)-getAt(partyIdeologies,people[origin].source,2));
+			double weight=std::max(.5,double(people[i].votes))*std::exp2(-distance);
+			arrival[i]=std::exponential_distribution<double>(weight)(stream);
+		}
+		arrival[origin]=-1.;
+		std::sort(order.begin(),order.end(),[&](int a,int b){return arrival[a]<arrival[b];});
+		return order;
+	};
+	auto projected=PublishedPiles::count(distribution,target,engine,sample,reportDistributionRounds(seatIndex));
+	auto [a,b]=projected.candidates;
+	TcpPair final{{people[a].report,100.*projected.firstShare},{people[b].report,100.*(1.-projected.firstShare)}};
+	if (final.first.second>final.second.second) std::swap(final.first,final.second);
+	return final;
+}
+
 // A usable final pair names two distinct forecast candidates, with both
 // shares expressed as percentages. The two counting paths share this check.
 bool SimulationIteration::validSeatFinalPair(TcpPair const& pair) const
@@ -5036,7 +5130,26 @@ void SimulationIteration::recordSeatFinalPair(int seatIndex, TcpPair const& pair
 	auto byParty = std::minmax(pair.first, pair.second);
 	seatTcpVoteShare[seatIndex] = {{byParty.first.first, byParty.second.first}, byParty.first.second};
 
-	if (run.isLive()) applyLiveManualOverrides(seatIndex);
+	if (run.isLive()) {
+		auto const* official = run.isLiveAutomatic() ? liveElection->getOfficialPrimaries(run.seatLookup.seat(seatIndex).name) : nullptr;
+		if (official && official->distribution && official->distribution->distributionStarted) {
+			// If the continuing count actually ends in the reference classic
+			// matchup, its TCP is also this draw's district TPP. In a three-way
+			// Coalition seat the other partner's matchup is a separate quantity.
+			bool laborFirst=pair.first.first==Mp::One;
+			int opponent=laborFirst?pair.second.first:pair.first.first;
+			auto split=coalitionScenarios.find(seatIndex);
+			if ((laborFirst || pair.second.first==Mp::One) &&
+				(opponent==Mp::Two || (run.natPartyIndex>1 && opponent==run.natPartyIndex))) {
+				double labor=laborFirst?pair.first.second:pair.second.second;
+				if (split==coalitionScenarios.end() || split->second.leakage.nationalReference==(opponent==run.natPartyIndex))
+					partyOneNewTppMargin[seatIndex]=labor-50.;
+				if (split!=coalitionScenarios.end()) split->second.results.labor[opponent==run.natPartyIndex]=labor;
+			}
+			return;
+		}
+		if (!official || !official->finalists) applyLiveManualOverrides(seatIndex);
+	}
 }
 
 // Classic transfers are already allocated by source inside projectLiveClassicTpp.
@@ -5222,7 +5335,8 @@ bool SimulationIteration::splitRankingIndependent(std::string const& seatName, i
 // Only an active ranking result can replace the forecast's reported TPP and
 // winners. Selected pre-election comparisons also test specific assumptions.
 void SimulationIteration::countSeatPreferences(int seatIndex, double mergedIndependent,
-	std::optional<int>& secondaryIndependent, LiveData::FpIntegrationInformation const* information)
+	std::optional<int>& secondaryIndependent, LiveData::FpIntegrationInformation const* information,
+	PublishedPiles::District const* distribution, std::optional<PublishedPiles::Target> target)
 {
 	auto& comparison = preferenceComparisons[seatIndex];
 	auto const& model = *run.preferenceModel;
@@ -5270,10 +5384,34 @@ void SimulationIteration::countSeatPreferences(int seatIndex, double mergedIndep
 		// the Coalition vote using the split already drawn for this seat.
 		// A single Liberal account needs no split.
 		auto shares = seatFpVoteShare[seatIndex];
+		auto const* official = run.isLiveAutomatic() ? liveElection->getOfficialPrimaries(run.seatLookup.seat(seatIndex).name) : nullptr;
+		// The official summary has already assigned the actual finalists to
+		// report identities. Reconstructing another IND from estimated booth
+		// shares here could give those same ballots to a second candidate.
+		if (distribution || (official && official->finalists)) secondaryIndependent.reset();
 		double const originalOthers = getAt(shares, OthersIndex, 0.0);
 		if (secondaryIndependent && !splitRankingIndependent(run.seatLookup.seat(seatIndex).name,
 			*secondaryIndependent, shares, poolIndependents)) secondaryIndependent.reset();
 		auto const& roles = model.partyRoles();
+		// Give the identified candidate only their portion of residual Others.
+		// The counted votes identify the portion already known. The district
+		// draw scales the candidate's share of the group's outstanding votes.
+		// Independents already separated above have their own ballot accounts.
+		double namedGroupedPercent = 0.;
+		if (information && information->groupedPreferenceDonor) {
+			auto account = liveElection->getSeatVoteCountAccount(run.seatLookup.seat(seatIndex).name, LiveData::CountKind::Fp);
+			if (account) {
+				auto grouped = [&](int id) {
+					return id != secondaryIndependent && (id < 0 || id >= project.parties().count());
+				};
+				double const residual = getAt(shares,OthersIndex,0.);
+				double const separateParty = getAt(shares,EmergingPartyIndex,0.);
+				// The emerging slot can contain this same party in a sparse early
+				// draw. Attribute only votes definitely left in Others in that case.
+				namedGroupedPercent = std::max(0.,LiveFpIntegration::splitCountedCandidate(
+					*account,residual+separateParty,*information->groupedPreferenceDonor,grouped)-separateParty);
+			}
+		}
 		double nationalIncoming = 0.5;
 		if (roles.national) {
 			double const coalition = getAt(shares, Mp::Two, 0.0);
@@ -5287,6 +5425,21 @@ void SimulationIteration::countSeatPreferences(int seatIndex, double mergedIndep
 			}
 		}
 
+		if (distribution) {
+			// Build ranked donors from the official ballot. Its individual FP
+			// includes both Coalition partners and every otherwise grouped minor.
+			// Becoming a finalist changes the report label, not the source votes.
+			shares.clear();
+			double formal=0.;
+			double namedVotes=0.;
+			for (auto const& c : distribution->candidates) {
+				shares[c.source]+=c.votes;
+				formal+=c.votes;
+				if (c.source==OthersIndex && c.feed==distribution->namedDonorFeed) namedVotes+=c.votes;
+			}
+			for (auto& [party,votes] : shares) votes=100.*votes/formal;
+			namedGroupedPercent=100.*namedVotes/formal;
+		}
 		auto const& acceptedRates = preferenceSourceRates[seatIndex];
 		auto savedRate = [&](int party) -> std::optional<double> {
 			auto const found = std::find_if(acceptedRates.begin(), acceptedRates.end(),
@@ -5317,6 +5470,7 @@ void SimulationIteration::countSeatPreferences(int seatIndex, double mergedIndep
 			double const proximity = PreferenceModel::proximityForConsistency(consistency);
 			sources.push_back({party, primary * 0.01, getAt(partyIdeologies, party, 2), proximity, rate,
 				secondary, confirmedIndependent, !information || information->namedIncumbentMatches});
+			if (party == OthersIndex) sources.back().groupedDonorPrimary = std::min(primary,namedGroupedPercent)*.01;
 		}
 		auto count = [&](PreferenceModel::Sensitivity sensitivity) {
 			try {
@@ -5324,7 +5478,10 @@ void SimulationIteration::countSeatPreferences(int seatIndex, double mergedIndep
 					sensitivity, (run.isLiveAutomatic() && model.isActive()) ||
 						(comparison.reportSources && sensitivity == PreferenceModel::Sensitivity::None),
 					namedIndependentMatches, observation, countContext, leakage,
-					run.isLiveAutomatic() ? liveElection->getSharedThreeWay() : nullptr);
+					run.isLiveAutomatic() ? liveElection->getSharedThreeWay() : nullptr,
+					official ? official->finalists : std::nullopt, distribution, target,
+					distribution && model.isActive() && sensitivity == PreferenceModel::Sensitivity::None
+						? reportDistributionRounds(seatIndex) : nullptr);
 			}
 			catch (std::exception const& error) {
 				PreferenceModel::CountResult failed;
@@ -5381,6 +5538,10 @@ std::optional<SimulationIteration::TcpPair> SimulationIteration::integrateRankin
 		{result.candidates[0], result.firstShare * 100.0},
 		{result.candidates[1], (1.0 - result.firstShare) * 100.0}};
 	if (modelPair.first.second > modelPair.second.second) std::swap(modelPair.first, modelPair.second);
+	// Candidate identity and the counted pair were resolved on these same
+	// ballots before the remaining exclusions. A second live TCP adjustment
+	// could move votes already fixed by the published holdings.
+	if (comparison.model.usedPublishedPiles) return modelPair;
 	try {
 		if (!validSeatFinalPair(modelPair)) throw std::runtime_error("Invalid ranking TCP pair or shares.");
 		// Use one finite vote account when this pair has live preference
@@ -5508,6 +5669,11 @@ void SimulationIteration::assignDirectWins()
 
 	for (int seatIndex = 0; seatIndex < project.seats().count(); ++seatIndex) {
 		int partyIndex = seatWinner[seatIndex];
+		if (partyIndex < CoalitionPartnerIndex && run.isLiveAutomatic()) {
+			auto const* official=liveElection->getOfficialPrimaries(run.seatLookup.seat(seatIndex).name);
+			if (official && official->distribution) for (auto const& c : official->distribution->candidates)
+				if (c.report==partyIndex) { partyIndex=c.party; break; }
+		}
 		if (partyIndex == EmergingIndIndex) partyIndex = run.indPartyIndex;
 		if (!partyWins.contains(partyIndex)) {
 			throw InvalidIteration();
@@ -5652,9 +5818,20 @@ void SimulationIteration::recordSeatFpVotes(int seatIndex)
 	std::optional<int> observedIndependentFromEmerging;
 	if (!countedIndependentInEmergingSlot.empty() && countedIndependentInEmergingSlot[seatIndex])
 		observedIndependentFromEmerging = run.indPartyIndex;
-	IndependentCandidacy::classifyFpForReport(shares,
+	auto const* official = run.isLiveAutomatic() && liveElection ?
+		liveElection->getOfficialPrimaries(run.seatLookup.seat(seatIndex).name) : nullptr;
+	if (official) {
+		double total = 0.;
+		for (auto const& [party,votes] : official->fp) total += votes;
+		shares.clear();
+		for (auto const& [party,votes] : official->fp) shares[party] = 100.*votes/total;
+	} else IndependentCandidacy::classifyFpForReport(shares,
 		detransformVoteShare(run.indEmergence.fpThreshold), observedIndependentFromEmerging);
-	for (auto [partyIndex, fpPercent] : shares) {
+	// A seat can distinguish finalists sharing a party. The later regional and
+	// statewide aggregation still reads its normal grouped FP totals from shares.
+	auto const& displayShares=official && official->distribution && !official->distribution->finalistFpPercent.empty()
+		? official->distribution->finalistFpPercent : shares;
+	for (auto [partyIndex, fpPercent] : displayShares) {
 		recordedRun.cumulativeSeatPartyFpShare[seatIndex][partyIndex] += fpPercent;
 		int bucket = std::clamp(int(std::floor(fpPercent * 0.01 * double(SimulationRun::BucketCount))), 0, SimulationRun::BucketCount - 1);
 		++recordedRun.seatPartyFpDistribution[seatIndex][partyIndex][bucket];

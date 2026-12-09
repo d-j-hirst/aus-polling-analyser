@@ -9,7 +9,7 @@ the other writer's selections, prose or subsequent counting.
 import re
 from collections import defaultdict
 from typing import NamedTuple, Optional
-from . import activity, commentary_format as display, count_context, pairing_commentary, rule_evidence
+from . import activity, commentary_format as display, count_context, distribution_highlights, pairing_commentary, rule_evidence
 from .comparisons import headline_candidate_priority
 
 
@@ -2460,7 +2460,8 @@ def write(packet, endpoints=None, rule_context=None, window=None, review_flags=N
     return summary, sections, {token: entities[token] for token in sorted(used)}
 
 
-def append_editions(results, requests, forecast_id, load_summary=None, review_flags=None, *, rules_only=False):
+def append_editions(results, requests, forecast_id, load_summary=None, review_flags=None, *, rules_only=False,
+                    distributions=None):
     """Publish the rule-written report on its own or alongside the AI edition.
 
     Comparison trials retain the AI status and receipt even on timeout. A
@@ -2505,8 +2506,15 @@ def append_editions(results, requests, forecast_id, load_summary=None, review_fl
         if editions[key] is None:
             if rules_only:
                 combined[window] = {'status': 'unavailable', 'reason': 'The rule-based report could not be prepared.'}
+                if distributions and distributions.get(window):
+                    combined[window] = distribution_highlights.add_to_edition(combined[window], distributions[window])
             continue
         summary, sections, entities = editions[key]
+        if distributions and distributions.get(window):
+            augmented = distribution_highlights.add_to_edition(
+                dict(kind='rules_based', text=dict(summary=summary, developments=sections), entities=entities),
+                distributions[window])
+            summary, sections, entities = augmented['text']['summary'], augmented['text']['developments'], augmented['entities']
         # The same two forecasts can supply several windows. Write the period
         # after reusing the edition, so even a quiet notice names the right one.
         if summary == activity.QUIET_RESULTS + '.':

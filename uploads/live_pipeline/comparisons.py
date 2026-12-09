@@ -18,7 +18,7 @@ from .timezones import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'analysis'))
 from lib.live_analysis_archive import load_json, analysis_path_for_snapshot
 from .activity import affected_ballots, count_changes, first_tcp_size
-from . import booth_fp, booth_tcp, count_context, pairing_commentary, preference_context, prompt_layout, ranked_tcp, rule_evidence, seat_alerts, tcp_reporting
+from . import booth_fp, booth_tcp, count_context, distribution_highlights, pairing_commentary, preference_context, prompt_layout, ranked_tcp, rule_evidence, seat_alerts, tcp_reporting
 from .storage import read
 
 
@@ -243,6 +243,18 @@ def shared_victorian_three_counts(analysis):
     return {'Williamstown', 'Ivanhoe'} <= shared
 
 
+def broadmeadows_socialist_alliance(analysis):
+    """The simulator matched Bolton to the live roster and found counted votes for her."""
+    return any(seat.get('name') == 'Broadmeadows' and seat.get('grouped_preference_donor') == 'Sue Bolton'
+               for seat in analysis.get('seats', []))
+
+
+VICTORIAN_ADJUSTMENTS = {
+    'sharedThreeCandidateCounts': ('shared_victorian_three_counts', shared_victorian_three_counts),
+    'broadmeadowsSocialistAlliance': ('broadmeadows_socialist_alliance', broadmeadows_socialist_alliance),
+}
+
+
 def preference_count_observations(analysis):
     """Keep the published split and the three-way tallies on their own denominators.
     Only changes to the observed ballots establish new counting. The simulator's
@@ -332,6 +344,17 @@ def comparison_evidence(package):
     return saved
 
 
+@lru_cache(maxsize=6)
+def archived_distributions(package):
+    """Recover a pre-upgrade comparison anchor from its own frozen diagnostic.
+    Only open these large files when a later forecast actually uses a distribution."""
+    snapshot = diagnostic_path(read(package/'numerical.json'), package.parent.parent)
+    path = analysis_path_for_snapshot(snapshot) if snapshot else None
+    if path and path.is_file():
+        return distribution_highlights.accounts(load_json(path))
+    return {}
+
+
 def evidence(numerical, run_folder=None):
     """Retain measured booth counts and estimated outstanding votes separately.
     Shared preference adjustments use log odds rather than percentage points."""
@@ -346,6 +369,9 @@ def evidence(numerical, run_folder=None):
               'statewide': _shared_evidence(analysis.get('election', {})),
               'category_biases': _category_evidence(analysis.get('category_biases', {}))}
     result['regions'] = {r['name']: _shared_evidence(r) for r in analysis.get('regions', [])}
+    result['official_distributions'] = distribution_highlights.accounts(analysis)
+    for row in analysis.get('distribution_projections', ()):
+        result.setdefault('distribution_projections', {}).setdefault(row['seat'], []).append(row)
     result['optional_preferential'] = analysis.get('optional_preferential')
     result['classic_benchmark_labor_rates'] = {s['name']: s['classic_benchmark_labor_rates']
         for s in analysis.get('seats', []) if s.get('classic_benchmark_labor_rates')}
@@ -358,7 +384,8 @@ def evidence(numerical, run_folder=None):
     # new counting without changed FP/TCP totals (for example a Finniss 4CP).
     result['manual_count_observations'] = preference_count_observations(analysis)
     if numerical.get('run_id') == '2026vic-live':
-        result['shared_victorian_three_counts'] = shared_victorian_three_counts(analysis)
+        for field, confirms in VICTORIAN_ADJUSTMENTS.values():
+            result[field] = confirms(analysis)
     district_settings = {s['name']: s for s in analysis.get('seats', [])}
     independent_parties = [p for p, abbr in pairs(numerical['report'].get('partyAbbr', {})).items()
                            if abbr == 'IND' and int(p) >= 0]
@@ -831,6 +858,9 @@ def compare(current, previous, history, current_evidence, previous_evidence, zer
             'booth_changes': booth_changes([] if same_feed_revision else events, counts.get('known', False)),
             'statewide': {side: {k:v for k,v in item['statewide'].items() if k != 'preference_flow_medians'}
                           for side, item in [('before', previous), ('after', current)]}}
+    if ('official_distributions' in original_after and
+            original_before.get('official_distributions', {}) != original_after['official_distributions']):
+        result['distribution_stories'] = distribution_highlights.changes(previous, current, original_before, original_after)
     # The largest earlier booth can explain why a second substantial return
     # changes how much the forecast relies on local counting. Include booths
     # whose totals did not change in this particular update.
@@ -886,7 +916,7 @@ def compare(current, previous, history, current_evidence, previous_evidence, zer
     return result
 
 
-def comparisons(current, summaries, load_evidence, config, load_summary=None):
+def comparisons(current, summaries, load_evidence, config, load_summary=None, load_distributions=None):
     zone = config['timezone']
     now = instant(current['source_time'], zone)
     earlier = [s for s in summaries if (s.get('origin') or s['forecast_id'] < current['forecast_id'])
@@ -942,8 +972,12 @@ def comparisons(current, summaries, load_evidence, config, load_summary=None):
                        (instant(anchor['source_time'], zone), identity)]
             complete_anchor = load_summary(identity) if load_summary else anchor
             continuing_pairs = tcp_reporting.continuing_realigned_pairs(complete_anchor, current, earlier)
+            earlier_evidence = load_evidence(identity)
+            if (current_evidence.get('official_distributions') and 'official_distributions' not in earlier_evidence
+                    and load_distributions and not complete_anchor.get('origin')):
+                earlier_evidence = dict(earlier_evidence, official_distributions=load_distributions(identity))
             cache[identity] = compare(current, complete_anchor, history,
-                                      current_evidence, load_evidence(identity), zero_count_flows,
+                                      current_evidence, earlier_evidence, zero_count_flows,
                                       continuing_pairs)
         elapsed = None if not anchor['source_time'] else (now-instant(anchor['source_time'], zone)).total_seconds()
         result[name] = dict(cache[identity], actual_seconds=elapsed,

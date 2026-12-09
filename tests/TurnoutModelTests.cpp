@@ -165,6 +165,19 @@ void checkSignedCountRevisions() {
         LiveTurnout::SeatComposition s; s.name = "Example"; s.fp = u.fp; s.tpp = u.tpp; s.tcp = u.tcp;
         s.projectedFp = u.projectedFp; s.projectedTpp = u.projectedTpp; s.projectedTcp = u.projectedTcp;
         auto ready = counts->withComposition({u},{s});
+        // Final district FP can revise the feed's booth mix. Preserve that
+        // account across draws while leaving the distinct TCP evidence intact.
+        auto district = s;
+        district.officialFp = true;
+        district.fp = district.projectedFp = {{0,3900},{1,3100},{2,1000}};
+        auto fixedFp = counts->withComposition({u},{district});
+        for (int seed = 0; seed < 10; ++seed) {
+            auto draw = fixedFp->draw(seed);
+            auto counted = fixedFp->scenarioCounts();
+            fixedFp->revise(seed,draw,counted);
+            assert(draw[0].fp == district.projectedFp && counted.fp[0] == district.fp);
+            assert(counted.tcp[0] == u.tcp);
+        }
         assert(ready->hasComposition() && ready->findSeatIndex("Example")==0);
         assert(!ready->findSeatIndex("Unknown") && !ready->findSeatIndex("Inactive"));
         rejects([&]{ (void)ready->seatIndex("Unknown"); });

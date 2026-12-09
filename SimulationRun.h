@@ -195,7 +195,8 @@ public:
 		// Internal retry evidence; reported in the phase log rather than the
 		// successful forecast's operator-warning list.
 		DiscardedIteration,
-		MissingRankedPreferenceSettings
+		MissingRankedPreferenceSettings,
+		DistrictDistribution
 	};
 
 	// Select the project and configured simulation to use. The two flags identify
@@ -254,6 +255,7 @@ public:
 		double broadPreference = 0; // Election and region component already included in learned.
 	};
 	auto const& getClassicTppSummaries() const { return classicTppSummaries; }
+	auto const& getDistributionProjections() const { return distributionProjections; }
 	// Average conditional Labor TCP across every draw containing both partners,
 	// even if one seldom survives exclusion. Pair order is Liberal, National.
 	struct CoalitionMatchupSummary {
@@ -341,6 +343,7 @@ private:
 	std::optional<PreferenceModel::Model> preferenceModel;
 	std::vector<PreferenceModel::Summary> preferenceCountSummaries;
 	std::vector<ClassicTppSummary> classicTppSummaries;
+	std::map<int,std::map<std::vector<int>,PublishedPiles::RoundAverage>> distributionProjections;
 	std::map<int,CoalitionMatchupSummary> coalitionMatchupSummaries;
 	std::map<std::array<int,3>,std::vector<double>> statewidePreferenceSamples;
 

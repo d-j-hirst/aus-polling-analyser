@@ -301,6 +301,7 @@ public:
   bool namedIndependentMatches = true;
   bool liveIndependentUsesOwnHistory = false;
   bool namedIncumbentMatches = true;
+  std::optional<int> groupedPreferenceDonor; // Distinct live FP account for the matched candidate.
 
   std::map<int, double> finalSpecificFpDeviations; // deviations taking into account change in voter categories
   std::optional<double> finalSpecificTppDeviation; // deviations taking into account change in voter categories
@@ -335,6 +336,7 @@ public:
   // rechecking and simulation draws. Booth/category accounts remain separate;
   // a published notional TPP need not have a corresponding booth breakdown.
   std::optional<LiveData::FinalSeatResult> finalResult;
+  std::optional<LiveData::FinalSeatResult> distributionInProgress;
 };
 
 class LargeRegion {
@@ -610,6 +612,7 @@ public:
   std::optional<LiveData::AggregateVoteTotals> getSeatAggregateVoteTotals(
     std::string const& seatName) const override;
   LiveData::FinalSeatResult const* getFinalSeatResult(std::string const& seatName) const override;
+  LiveData::FinalSeatResult const* getOfficialPrimaries(std::string const& seatName) const override;
   PreferenceModel::PreparedCountObservation const* getPreferenceCountObservation(int district) const override;
   PreferenceModel::SharedThreeWay const* getSharedThreeWay() const override { return sharedThreeWay.get(); }
 

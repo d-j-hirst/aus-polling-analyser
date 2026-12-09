@@ -383,6 +383,13 @@ std::string Timestamp::formatIsoUtc() const
 	return formatDateTime(utc, true);
 }
 
+std::string Timestamp::formatIsoUtcMilliseconds() const
+{
+	if (!isValid()) return {};
+	auto millis = (unixMillis % 1000 + 1000) % 1000;
+	return formatIsoUtc() + "." + std::to_string(1000 + millis).substr(1) + "Z";
+}
+
 Date Timestamp::localDate() const
 {
 	if (!isValid()) return {};

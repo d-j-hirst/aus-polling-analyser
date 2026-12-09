@@ -45,6 +45,12 @@ struct PreferenceCountCutoff {
 	std::string clockRegion;
 };
 
+// The VEC collector retains only changes to verified district-wide results in
+// this file. Other commissions can use their own native final-result feeds.
+inline std::filesystem::path vecDistributionPath(std::filesystem::path const& root, std::string const& term) {
+	return root / "downloads" / "vec-distributions" / term.substr(0, 4) / "official-district-results.json";
+}
+
 // Identify the instant up to which a separate, dated preference count was
 // available. An empty result leaves the caller to use its fixed-file or live clock.
 std::optional<PreferenceCountCutoff> snapshotPreferenceCutoff(

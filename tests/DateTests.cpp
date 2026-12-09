@@ -31,6 +31,7 @@ int main()
 
 	auto const epoch = Timestamp::fromUnixMilliseconds(0);
 	assert(epoch.formatIsoUtc() == "1970-01-01T00:00:00");
+	assert(Timestamp::fromUnixMilliseconds(12).formatIsoUtcMilliseconds() == "1970-01-01T00:00:00.012Z");
 	assert(std::abs(epoch.toLegacyJulianDay() - 2440587.5) < 1e-9);
 	assert(Timestamp::fromLegacyJulianDay(2440587.5).unixMilliseconds() == 0);
 	assert(!Timestamp::fromLegacyJulianDay(-1.0e9).isValid());

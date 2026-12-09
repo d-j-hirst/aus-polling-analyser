@@ -387,13 +387,20 @@ json seatPartyBandMaps(
 template <typename Value>
 json tcpPairRecords(
 	std::map<std::pair<int, int>, Value> const& items,
-	PartyNames const& parties)
+	PartyNames const& parties, LiveData::FinalSeatResult const* official)
 {
 	json array = json::array();
 	for (auto const& [pair, value] : items) {
 		json record;
 		record["party_a"] = parties.identity(pair.first);
 		record["party_b"] = parties.identity(pair.second);
+		if (official && official->distribution) for (auto const& c : official->distribution->candidates) {
+			if (c.report!=pair.first && c.report!=pair.second) continue;
+			auto& identity=record[c.report==pair.first ? "party_a" : "party_b"];
+			identity["candidate_id"]=c.id;
+			identity["candidate_name"]=c.name;
+			identity["first_preference_votes"]=c.votes;
+		}
 		if constexpr (std::is_same_v<Value, std::vector<float>>) {
 			record["values"] = floatArray(value);
 		}
@@ -409,7 +416,7 @@ json tcpPairRecords(
 }
 
 json serializeReport(
-	Simulation::Report const& report, PartyNames const& parties)
+	Simulation::Report const& report, PartyNames const& parties, LiveData::Provider const& election)
 {
 	json result;
 	result["date_code"] = report.dateCode;
@@ -489,17 +496,17 @@ json serializeReport(
 		seatPartyBandMaps(report.seatFpProbabilityBand, parties);
 	json seatTcpBands = json::array();
 	for (auto const& seat : report.seatTcpProbabilityBand) {
-		seatTcpBands.push_back(tcpPairRecords(seat, parties));
+		seatTcpBands.push_back(tcpPairRecords(seat, parties,election.getOfficialPrimaries(report.seatName.at(seatTcpBands.size()))));
 	}
 	result["seat_tcp_probability_band"] = std::move(seatTcpBands);
 	json seatTcpScenarios = json::array();
 	for (auto const& seat : report.seatTcpScenarioPercent) {
-		seatTcpScenarios.push_back(tcpPairRecords(seat, parties));
+		seatTcpScenarios.push_back(tcpPairRecords(seat, parties,election.getOfficialPrimaries(report.seatName.at(seatTcpScenarios.size()))));
 	}
 	result["seat_tcp_scenario_percent"] = std::move(seatTcpScenarios);
 	json seatTcpWins = json::array();
 	for (auto const& seat : report.seatTcpWinPercent) {
-		seatTcpWins.push_back(tcpPairRecords(seat, parties));
+		seatTcpWins.push_back(tcpPairRecords(seat, parties,election.getOfficialPrimaries(report.seatName.at(seatTcpWins.size()))));
 	}
 	result["seat_tcp_win_percent"] = std::move(seatTcpWins);
 	result["seat_tpp_probability_band"] = floatArray2(report.seatTppProbabilityBand);
@@ -1084,6 +1091,30 @@ nlohmann::json LiveV2::Election::tppIntegrationDiagnostic() const
 	return result;
 }
 
+// Preserve the published sequence with this forecast. A three-hour comparison
+// may span several exclusions even when the commission published them all at
+// once. Count an excluded candidate's entire holding, including inherited votes.
+static json distributionAccount(LiveData::FinalSeatResult const& official)
+{
+	auto const& district = *official.distribution;
+	json account = {{"basis",official.basis},{"roster",json::array()},{"stages",json::array()}};
+	for (auto const& c : district.candidates)
+		account["roster"].push_back({{"id",c.id},{"report",c.report},{"party",c.ballotParty},{"name",c.name},{"fp",c.votes}});
+	for (auto const& stage : district.stages) {
+		json totals = json::object();
+		for (size_t i = 0; i < stage.size(); ++i) if (stage[i] >= 0)
+			totals[std::to_string(district.candidates[i].id)] = stage[i];
+		account["stages"].push_back(std::move(totals));
+	}
+	for (auto const& c : district.candidates) {
+		if (official.tcp.contains(c.report)) account["tcp"][std::to_string(c.id)] = int(official.tcp.at(c.report));
+		if (official.winner == c.report) account["winner"] = c.id;
+	}
+	if (district.finalists) for (int i : *district.finalists) account["finalists"].push_back(district.candidates[i].id);
+	if (district.nextExcluded) account["next_excluded"] = district.candidates[*district.nextExcluded].id;
+	return account;
+}
+
 nlohmann::json LiveV2::Election::getDiagnosticSnapshot() const
 {
 	PartyNames const parties{sim.getLatestReport()};
@@ -1120,7 +1151,28 @@ nlohmann::json LiveV2::Election::getDiagnosticSnapshot() const
 	for (auto const& seat : seats) {
 		json seatJson;
 		seatJson["name"] = seat.name;
+		// A publication can date a change from the first forecast that both
+		// identified the configured voter group and had votes to apply it to.
+		if (seat.groupedPreferenceDonor && seat.node.fpVotesCurrent.contains(*seat.groupedPreferenceDonor) &&
+			seat.node.fpVotesCurrent.at(*seat.groupedPreferenceDonor) > 0 && run.preferenceModel && run.preferenceModel->isActive()) {
+			auto const* evidence = run.preferenceModel->groupedDonor(project.seats().indexByName(seat.name));
+			if (evidence) seatJson["grouped_preference_donor"] = evidence->candidate;
+		}
 		seatJson["final_result"] = nullptr;
+		auto const& account = seat.finalResult ? seat.finalResult : seat.distributionInProgress;
+		if (account && account->distribution) seatJson["official_distribution"] = distributionAccount(*account);
+		if (auto const& official = seat.distributionInProgress) {
+			seatJson["distribution_in_progress"] = {{"basis",official->basis}, {"fp",parties.values(official->fp)}};
+			if (official->finalists) seatJson["distribution_in_progress"]["finalists"] = *official->finalists;
+			if (official->distribution && !official->distribution->stages.empty()) {
+				auto& rows=seatJson["distribution_in_progress"]["latest_holdings"]=json::array();
+				auto const& holdings=official->distribution->stages.back();
+				for (size_t i=0;i<holdings.size();++i) if (holdings[i]>=0) {
+					auto const& c=official->distribution->candidates[i];
+					rows.push_back({{"candidate_id",c.id},{"name",c.name},{"votes",holdings[i]}});
+				}
+			}
+		}
 		if (seat.finalResult) seatJson["final_result"] = {
 			{"basis",seat.finalResult->basis}, {"winner",optionalInt(seat.finalResult->winner)}, {"fp",parties.values(seat.finalResult->fp)},
 			{"tcp",parties.values(seat.finalResult->tcp)}, {"tpp",parties.values(seat.finalResult->tpp)}};
@@ -1554,7 +1606,7 @@ std::optional<std::filesystem::path> LiveRunExport::exportCompletedAutomaticLive
 			document["run"]["input_snapshot_file"] = LiveResultsInput::pathToUtf8(run.getSnapshotInput()->path.filename());
 		}
 		document["parties"] = partiesCatalog(report);
-		json reportJson = serializeReport(report, parties);
+		json reportJson = serializeReport(report, parties,*election);
 		reportJson["seat_fp_completion"] = seatCompletionArray(
 			*election, report.seatName, &LiveData::Provider::getSeatFpCompletion);
 		reportJson["seat_tpp_completion"] = seatCompletionArray(
@@ -1573,6 +1625,19 @@ std::optional<std::filesystem::path> LiveRunExport::exportCompletedAutomaticLive
 		// separate figures describe the FP-based method actually used in the
 		// successful draws, including any draws needing the older handoff.
 		auto& classic = analysis["fp_based_tpp"] = json::array();
+		// Keep only comparisons supported by at least 20 matching simulations,
+		// the same minimum used to quote a conditional win rate. Each row is
+		// conditional on this particular exclusion and set of surviving people.
+		for (auto const& [district,fields] : run.getDistributionProjections()) {
+			for (auto const& [people,average] : fields) {
+				if (average.draws < 20) continue;
+				json row = {{"seat",report.seatName.at(district)},{"donor",people.front()},{"draws",average.draws}};
+				for (size_t i = 0; i < average.transferSum.size(); ++i)
+					row["recipients"][std::to_string(people[i+1])] = {
+						{"transfer",average.transferSum[i]/average.draws},{"district",average.districtSum[i]/average.draws}};
+				analysis["distribution_projections"].push_back(std::move(row));
+			}
+		}
 		auto const& seatAccounts = run.getClassicTppSummaries();
 		for (size_t s = 0; s < seatAccounts.size(); ++s) {
 			auto const& acc = seatAccounts[s];

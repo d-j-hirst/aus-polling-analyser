@@ -46,6 +46,7 @@ private:
 	void downloadLatestResults();
 	void parseCurrentResults();
 	void applyConfiguredCandidateIdentities();
+	void applyDistrictDistributions(std::string const& feedTime);
 	TurnoutModelIO::Artifact prepareCurrentInput();
 	void recordCountedOutcomes();
 

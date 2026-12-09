@@ -4,7 +4,7 @@
   "folder": ".",
   "description": "Authored election-specific regional polling inputs.",
   "created_at_utc": "2026-07-23T23:21:58Z",
-  "updated_at_utc": "2026-11-08T10:31:29Z",
+  "updated_at_utc": "2026-12-07T14:13:04Z",
   "categories": {
     "regional_poll_inputs": {
       "description": "Election-specific regional poll breakdowns used by region_model.py.",
@@ -13,7 +13,7 @@
         "*-polls-ON.csv"
       ],
       "exclude_patterns": [],
-      "semantic_revision": 9,
+      "semantic_revision": 11,
       "files": {
         "2024qld-polls.csv": {
           "sha256": "87b685e3a3be3c726a75e09ffebcefa603b4c55ad3556e937a2db810e3f94412",
@@ -46,14 +46,14 @@
           "recorded_mtime_utc": "2026-07-29T14:17:40.248107Z"
         },
         "2028fed-polls-ON.csv": {
-          "sha256": "4311f751d217341594156d269a20bce5ab4eb247f4ca10f65d15bab020c75f14",
-          "size_bytes": 2279,
-          "recorded_mtime_utc": "2026-11-08T10:30:29.948136Z"
+          "sha256": "ac2463d8e224f08361e2dbec41606996e68962fd6dc99ed9ff485698fe33bbb8",
+          "size_bytes": 2338,
+          "recorded_mtime_utc": "2026-12-07T13:44:20.629942Z"
         },
         "2028fed-polls.csv": {
-          "sha256": "35fde6af49abb6e5321db37b44940796218716da5a3e7bc5bb63e2a5a9976281",
-          "size_bytes": 3576,
-          "recorded_mtime_utc": "2026-11-08T10:27:53.373576Z"
+          "sha256": "1387679b868c420f6254744ffaceb03977721e8466e6d552b908910b98839b00",
+          "size_bytes": 3671,
+          "recorded_mtime_utc": "2026-12-07T14:12:41.721870Z"
         },
         "2028qld-polls-ON.csv": {
           "sha256": "948e26ac2d7c1b3f413d64aec71a58335881f830cea6224d892162a4984ea0c2",
@@ -340,9 +340,54 @@
             "parties": [],
             "stages": []
           }
+        },
+        {
+          "id": "20261207T134914Z-new_polling-regional-poll-inputs-833be353",
+          "recorded_at_utc": "2026-12-07T13:49:14Z",
+          "change_type": "new_polling",
+          "magnitude": "data-modifying",
+          "affects_outputs": true,
+          "semantic_revision": 10,
+          "provenance_revision": 10,
+          "summary": "ResolvePM regional breakdowns",
+          "files": [
+            "2028fed-polls-ON.csv",
+            "2028fed-polls.csv"
+          ],
+          "scope": {
+            "all": false,
+            "elections": [
+              "2028fed"
+            ],
+            "parties": [],
+            "stages": []
+          }
+        },
+        {
+          "id": "20261207T141304Z-correction-regional-poll-inputs-eaa2e4f5",
+          "recorded_at_utc": "2026-12-07T14:13:04Z",
+          "change_type": "correction",
+          "magnitude": "data-modifying",
+          "affects_outputs": true,
+          "semantic_revision": 11,
+          "provenance_revision": 11,
+          "summary": "Correct the end date of ResolvePM regional fieldwork in December 2026.",
+          "files": [
+            "2028fed-polls.csv"
+          ],
+          "scope": {
+            "all": false,
+            "elections": [
+              "2028fed"
+            ],
+            "parties": [
+              "@TPP"
+            ],
+            "stages": []
+          }
         }
       ],
-      "provenance_revision": 9
+      "provenance_revision": 11
     }
   }
 }

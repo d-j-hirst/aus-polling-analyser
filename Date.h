@@ -74,6 +74,7 @@ public:
 	std::string formatIsoDateLocal() const;
 	std::string formatIsoTimeLocal() const;
 	std::string formatIsoUtc() const;
+	std::string formatIsoUtcMilliseconds() const;
 	Date localDate() const;
 
 	double toLegacyJulianDay() const;

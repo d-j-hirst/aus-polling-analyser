@@ -1,5 +1,6 @@
 #include "LivePreparation.h"
 #include "LiveInputAdapter.h"
+#include "LiveDistrictDistribution.h"
 #include "LiveInputHistory.h"
 #include "LiveHistoryScope.h"
 #include "LiveIndependentMapping.h"
@@ -825,6 +826,32 @@ std::string LivePreparation::getTermCode() const
 	return run.yearCode + run.regionCode;
 }
 
+// Victorian distributions arrive separately from the booth feed. Join them
+// after recovering the XML but before measuring count progress. Each watched
+// live attempt has a fixed evidence time. An undated replay or local file
+// falls back to its own feed clock, so it cannot pick up tomorrow's result.
+void LivePreparation::applyDistrictDistributions(std::string const& feedTime)
+{
+	if (run.regionCode != "vic") return;
+	auto path = LiveResultsInput::vecDistributionPath(project.paths().root(), run.getTermCode());
+	if (!std::filesystem::exists(path)) return;
+	auto cutoff = LiveResultsInput::snapshotPreferenceCutoff(run.getSnapshotInput(), run.regionCode);
+	if (!cutoff) {
+		bool fixed = run.getSnapshotInput().has_value() || sim.getSettings().currentRealUrl.starts_with("local:");
+		cutoff = LiveResultsInput::PreferenceCountCutoff{
+			fixed ? feedTime : Timestamp::now().formatIsoUtcMilliseconds(), run.regionCode};
+	}
+	if (cutoff->time.empty()) return;
+	std::ifstream data(path);
+	auto issues = LiveDistrictDistribution::apply(currentElection, nlohmann::json::parse(data),
+		run.getTermCode(), cutoff->time, cutoff->clockRegion);
+	if (!issues.empty()) {
+		std::string message = "Could not use the published distribution in";
+		for (auto const& issue : issues) message += "\n" + issue;
+		run.recordWarning(SimulationRun::WarningCategory::DistrictDistribution, 0, message);
+	}
+}
+
 TurnoutModelIO::Artifact LivePreparation::prepareCurrentInput()
 {
 	// Ordinary valid feeds pass through unchanged. Clear contradictions are
@@ -837,6 +864,7 @@ TurnoutModelIO::Artifact LivePreparation::prepareCurrentInput()
 		project.paths().root(), LiveResultsInput::pathFromUtf8(xmlFilename));
 	auto const preferencesStarted = std::chrono::steady_clock::now();
 	auto folder = LiveInputRecovery::directory(project.paths().root(), run.getTermCode());
+	applyDistrictDistributions(recovered.snapshot.sourceTime);
 	auto handover = LiveInputAdapter::apply(currentElection,recovered.snapshot,folder);
 	preferenceHistory = LiveInputRecovery::loadPreferenceHistory(folder,recovered.snapshot);
 	LiveInputRecovery::retainPreferenceHistory(recovered.snapshot,preferenceHistory);

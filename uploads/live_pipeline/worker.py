@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 import time
 
-from . import activity, category_deviations, commentary, comparisons, reporting_days, rule_commentary, seat_alerts, tcp_reporting
+from . import activity, category_deviations, commentary, comparisons, distribution_highlights, reporting_days, rule_commentary, seat_alerts, tcp_reporting
 from .storage import atomic, fingerprint, read
 from .run_settings import check_trial_options
 from .vote_type_names import VoteTypeNames
@@ -214,8 +214,9 @@ class Processor:
                 prior_calls = summaries[-1].get('seat_calls', {}) if summaries else {}
                 full['seat_calls'] = seat_alerts.active_calls(full, evidence, prior_calls)
                 full['booth_warnings'] = evidence.get('booth_warnings', {})
-                if 'shared_victorian_three_counts' in evidence:
-                    full['shared_victorian_three_counts'] = evidence['shared_victorian_three_counts']
+                for field, _ in comparisons.VICTORIAN_ADJUSTMENTS.values():
+                    if field in evidence:
+                        full[field] = evidence[field]
                 if numerical.get('revises_forecast_id'):
                     full['count_activity_since_previous'] = {'known': True, 'changed_votes': 0}
                 elif summaries:
@@ -351,7 +352,8 @@ class Processor:
             prepared = package/'comparisons.json'
             if not prepared.exists():
                 groups = comparisons.comparisons(current, summaries,
-                    lambda identity: comparisons.comparison_evidence(self.folder/'packages'/identity), self.config, self.load_summary)
+                    lambda identity: comparisons.comparison_evidence(self.folder/'packages'/identity), self.config, self.load_summary,
+                    lambda identity: comparisons.archived_distributions(self.folder/'packages'/identity))
                 requests = {}
                 rule_contexts = {}
                 mechanical = {}
@@ -457,17 +459,18 @@ class Processor:
         self.publish_status(status)
         return dict(status, updated_at=utc())
 
-    def victorian_adjustment_time(self, numerical, summary):
+    def victorian_adjustment_time(self, numerical, summary, adjustment='sharedThreeCandidateCounts'):
         """Date the website's December changes from the first forecast that used them."""
         if numerical['run_id'] != '2026vic-live' or numerical.get('origin'):
             return None
+        field, confirms = comparisons.VICTORIAN_ADJUSTMENTS[adjustment]
 
         def archive_confirms(record):
             snapshot = comparisons.diagnostic_path(record, self.folder)
             if snapshot:
                 archive = comparisons.analysis_path_for_snapshot(snapshot)
                 if archive.is_file():
-                    return comparisons.shared_victorian_three_counts(comparisons.load_json(archive))
+                    return confirms(comparisons.load_json(archive))
             return False
 
         # After an uploader upgrade, some forecasts from the new simulator may
@@ -478,12 +481,12 @@ class Processor:
         if earlier:
             previous = self.folder/'packages'/earlier[0]/'publication.json'
             compact = self.summary_index[earlier[0]]
-            if 'adjustment_time' not in compact and previous.is_file():
-                prior = read(previous)['report'].get('modelAdjustmentTimes', {})
-                compact['adjustment_time'] = prior.get('sharedThreeCandidateCounts')
-            if compact.get('adjustment_time'):
-                return compact['adjustment_time']
-        confirmed = summary.get('shared_victorian_three_counts')
+            if 'adjustment_times' not in compact and previous.is_file():
+                compact['adjustment_times'] = read(previous)['report'].get('modelAdjustmentTimes', {})
+            prior = compact.get('adjustment_times', {}).get(adjustment)
+            if prior:
+                return prior
+        confirmed = summary.get(field)
         if not (archive_confirms(numerical) if confirmed is None else confirmed):
             return None
         first = numerical
@@ -526,10 +529,21 @@ class Processor:
         # the text. Only the AI edition can reference separate evidence IDs.
         cited_requests = {} if self.rules_only else requests
         selected_evidence = {r['key']: r['packet']['evidence'] for r in cited_requests.values()}
+        # Distribution reports belong in both editions even when neither the
+        # booth totals nor the winning chances triggered a commentary request.
+        # Publish the prose once per edition and keep the private workings local.
+        distributions = {w:g.pop('distribution_stories') for w,g in mechanical.items() if 'distribution_stories' in g}
+        if self.rules_only or self.compare_writers or self.settings.get('enabled'):
+            for window, stories in distributions.items():
+                # In a side-by-side report a failed AI response keeps its receipt.
+                # The rules edition below still supplies the official figures.
+                separate_rules = self.compare_writers and window in requests
+                if stories and window in results and (not separate_rules or results[window].get('status') == 'complete'):
+                    results[window] = distribution_highlights.add_to_edition(results[window], stories)
         if self.compare_writers or self.rules_only:
             review_flags = {}
             results = rule_commentary.append_editions(results, requests, numerical['forecast_id'], self.load_summary,
-                                                     review_flags, rules_only=self.rules_only)
+                                                     review_flags, rules_only=self.rules_only, distributions=distributions)
             if review_flags:
                 atomic(folder/'rule-review.json', review_flags)
         results = self.vote_type_names.reports(results)
@@ -540,9 +554,13 @@ class Processor:
                 results[window] = dict(results[window], seat_call_changes=group['seat_call_changes'])
         summary = self.load_summary(numerical['forecast_id'])
         report = dict(numerical['report'])
-        adjustment_time = self.victorian_adjustment_time(numerical, summary)
-        if adjustment_time:
-            report['modelAdjustmentTimes'] = {'sharedThreeCandidateCounts': adjustment_time}
+        adjustment_times = {}
+        for key in comparisons.VICTORIAN_ADJUSTMENTS:
+            timestamp = self.victorian_adjustment_time(numerical, summary, key)
+            if timestamp:
+                adjustment_times[key] = timestamp
+        if adjustment_times:
+            report['modelAdjustmentTimes'] = adjustment_times
         if self.local_category_display and summary.get('vote_category_deviations'):
             report['voteCategoryDeviations'] = summary['vote_category_deviations']
         if summary.get('seat_calls'):
@@ -562,4 +580,4 @@ class Processor:
         atomic(folder/'ready-publication.json', {'schema_version': 1,
                'forecast_id': numerical['forecast_id'], 'sha256': fingerprint(payload)})
         if self.config['run_id'] == '2026vic-live' and folder.name in self.summary_index:
-            self.summary_index[folder.name]['adjustment_time'] = adjustment_time
+            self.summary_index[folder.name]['adjustment_times'] = adjustment_times

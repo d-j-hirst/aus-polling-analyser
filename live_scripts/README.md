@@ -7,6 +7,45 @@ remain available for manual snapshots and source preparation.
 This guide explains how to supply reported election results to live forecasts
 and reproduce forecasts from retained result feeds.
 
+### Archive Victorian district preference distributions
+
+This collector preserves the VEC's public district pages and the distributions linked from them. It runs independently of the XML feed extractor. From the repository root, start it in a separate terminal:
+
+```powershell
+.\live_scripts\vec_2026.ps1 distributions -Watch
+```
+
+Omit `-Watch` for one sweep. In watch mode it waits five minutes between sweeps, spaces requests at least one second apart, and honours server requests to back off. It checks the central downloads page and the eight 2026 districts with five or six candidates on every initial sweep. Four other districts rotate through each sweep. When it finds a published distribution it checks all 88 from the next sweep. To watch a particular district from the start or run a historical extraction:
+
+```powershell
+.\analysis\.venv-win\Scripts\python.exe -B live_scripts/vec_distributions.py --year 2026 --district "Albert Park" --watch
+.\analysis\.venv-win\Scripts\python.exe -B live_scripts/vec_distributions.py --year 2022
+```
+
+One collector at a time owns each year's archive. Stop a foreground watcher with Ctrl+C, or run `.\live_scripts\vec_2026.ps1 stop-distributions` to stop the 2026 watcher after its current sweep. Use `--all-districts` to check every district immediately. The 2022 state-election index covers 87 districts. Narracan held a later supplementary election. A district that elected a member on FP may have no distribution on its 2022 results page.
+
+Files are stored under `downloads/vec-distributions/<year>/`. `parsed/<district>/` holds a JSON file per interpreted detailed table, including candidate names, FP votes, transfers from each excluded pile and the resulting totals. A published transfer that awaits a confirmation row is recorded separately. The reader also saves the district overview's explicitly labelled distribution totals in `summaries/<district>/`. These are another view of the same ballots. A final TCP requires two candidates and a published final row or an explicit completion statement. Some 2022 distributions stopped earlier.
+
+`observations.sqlite` records changes in publication order in the `revisions` table, including the UTC first sighting of each revision, URL, HTTP status, content type and content hash. The `sources` table records the most recent successful or missing-page check for each URL. The compressed original bytes for a hash are in `raw/<first two characters>/<hash>.gz`. A change back to an older version gets a fresh observation. For replay, use the observation time. A historical file first downloaded today provides no evidence of when its individual rounds first appeared in 2022.
+
+The console and `discoveries.log` in the year's archive report each newly seen web link or table in a district page's main content, with the UTC timestamp, district and URL. Link notices include the link text. Table notices include the caption or nearby heading and any column headings. All HTTP and HTTPS links qualify for a notice, including external links and links with unexpected wording. The collector still uses the distribution-specific rules above to decide which destinations to fetch.
+
+On upgrade, previously archived district pages establish what has already been seen. On the first visit to a district without an archive, its existing items are announced once. Subsequent sweeps remember a link by destination and a table by its HTML ID or its labels and occurrence within the page. Changes to vote totals, restarts, and previously seen items reappearing do not repeat the discovery notices.
+
+The console and discovery log also identify unfamiliar publications for review once per district and URL. The original bytes remain available to a new reader. To regenerate district extractions with an updated reader, stop that year's collector and run:
+
+```powershell
+.\analysis\.venv-win\Scripts\python.exe -B live_scripts/vec_distributions.py --year 2026 --reparse
+```
+
+The collector also writes `official-district-results.json` in the year's archive. The live forecast reads the latest revision available at the forecast time. A completed FP recheck fixes the primaries. Once the distribution begins, each verified stage fixes the votes held by the candidates then remaining. If the commission has announced the next exclusion, the simulation follows it. It estimates the subsequent transfers using the original voters’ preference rankings. The local indicative TCP guides votes still held by other candidates while both members of that counted pair remain. A known final pairing fixes the last two names. A published final TCP fixes their votes as well. Each accepted stage must match the district ballot and account for every formal vote.
+
+Each finalist keeps their commission candidate ID and name in the detailed export. Two independents can therefore have a TCP against one another while either victory contributes to the independent seat total. If district rankings are unavailable, the forecast warns the operator and estimates outstanding transfers from candidates’ primary support and ideological proximity.
+
+On an official watched run, a change to these district results schedules a forecast even between XML deliveries. Replays select the latest revision observed by their snapshot time. The collector's default archive sits under the forecast workspace's `downloads/vec-distributions` directory. A custom `--archive` can be used to test an extraction separately. [VEC 2026 district results](https://www.vec.vic.gov.au/results/2026-results/district-election-page) · [VEC 2022 district results](https://www.vec.vic.gov.au/results/state-election-results/2022-state-election-results/results-by-district)
+
+### Supply a result feed to the forecast
+
 The loaders match previous-election booths and candidates to the current
 election, then pass counted votes to the live projection. Automatic live
 simulations combine three kinds of input:

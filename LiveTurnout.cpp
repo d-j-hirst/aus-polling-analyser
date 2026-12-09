@@ -126,18 +126,22 @@ void Prepared::Composition::prepareUnitResponses(Counts const& countAccount,
         bool waMixedEarly = countAccount.artifact.prior.election.ends_with("wa")
             && unit.kind == "ppvc" && unit.incremental;
         double revisionSd = waMixedEarly ? LiveCountRevisions::MixedEarlyRelativeSd : LiveCountRevisions::RelativeSd;
-        if (!u.fp.empty()) revisions.push_back({j,u.seat,
+        // These revisions change the number of formal ballots. Once district
+        // FP is official, only the allocation of preferences remains uncertain.
+        if (!u.fp.empty() && !seats[u.seat].officialFp) revisions.push_back({j,u.seat,
             LiveCountRevisions::prepare(u.fp,u.tpp,u.tcp,tpp.base,tcp.base,u.tppAliases,revisionSd)});
         if (!countAccount.result.broad.complete[j]) {
             if (fp.additionShares.empty()) throw std::runtime_error("No composition for unfinished turnout unit: " + countAccount.units[j].name);
+            if (seats[u.seat].officialFp) fp.additionShares.clear();
             responses.push_back({j, u.seat, std::move(fp.additionShares), std::move(tpp.additionShares), std::move(tcp.additionShares)});
         }
     }
     // A final aggregate replaces its constituent means once, with no service
     // responses or correction distributions. Notional TPP is an actual counted
     // district result even when the feed supplies no booth-level TPP breakdown.
-    for (std::size_t s = 0; s < seats.size(); ++s) if (seats[s].finalised) {
+    for (std::size_t s = 0; s < seats.size(); ++s) if (seats[s].finalised || seats[s].officialFp) {
         baseFp[s] = {seats[s].projectedFp.begin(),seats[s].projectedFp.end()};
+        if (!seats[s].finalised) continue;
         baseTpp[s] = {seats[s].projectedTpp.begin(),seats[s].projectedTpp.end()};
         baseTcp[s] = {seats[s].projectedTcp.begin(),seats[s].projectedTcp.end()};
     }
@@ -231,7 +235,8 @@ std::shared_ptr<Prepared const> Prepared::withBorrowedSpreads(std::vector<LiveMi
 
 Projected Prepared::vary(LiveData::CountKind kind, std::size_t seat,
     Projected const& sampled, std::map<int, double> const& changes) const {
-    if (composition->seats.at(seat).finalised) return mean(kind,seat);
+    auto const& district = composition->seats.at(seat);
+    if (district.finalised || (kind == LiveData::CountKind::Fp && district.officialFp)) return mean(kind,seat);
     return LiveTurnoutMath::varySampledRemaining(sampled, mean(kind, seat), counted(kind, seat),
         changes, kind == LiveData::CountKind::Fp,
         kind==LiveData::CountKind::Fp && borrowedSpreads ? &borrowedSpreads->at(seat) : nullptr);

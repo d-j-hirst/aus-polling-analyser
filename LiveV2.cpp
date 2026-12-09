@@ -1256,6 +1256,17 @@ std::vector<PreferenceModel::Source> Election::preferenceSources(std::map<int,do
     bool const principal = party == roles.independent && seat.secondaryIndependent.has_value();
     sources.push_back({party,votes/total,ideology,
       PreferenceModel::proximityForConsistency(consistency),std::clamp(rate,0.0,1.0),secondary,principal,seat.namedIncumbentMatches});
+    // Central preference benchmarks use the projected composition of the same
+    // residual group as the ranking ballot. Use the district mix even for a
+    // reference built from a partial booth count with unknown donor origins.
+    if (party == roles.others && seat.groupedPreferenceDonor) {
+      double grouped = 0.;
+      for (auto const& [id,amount] : seat.node.fpVotesProjected)
+        if (preferenceModelParty(id,seat) == roles.others) grouped += amount;
+      auto named = seat.node.fpVotesProjected.find(*seat.groupedPreferenceDonor);
+      if (grouped > 0. && named != seat.node.fpVotesProjected.end())
+        sources.back().groupedDonorPrimary = sources.back().primary * std::clamp(named->second/grouped,0.,1.);
+    }
   }
   return sources;
 }
@@ -3067,6 +3078,30 @@ void Election::includeSeatBaselineResults(
     if (run.preferenceModel && district >= 0 && currentSeatIt != currentElection.seats.end()) {
       auto const* incumbent = run.preferenceModel->incumbentForPairHistory(district);
       auto const roster = currentElection.liveCandidateRosters.find(currentSeatIt->first);
+      // The incoming party index for an unmodelled affiliation can change
+      // between feeds. Match the person AND affiliation on this ballot before
+      // using their history. A zero count supplies no measured donor votes.
+      if (auto donor = run.preferenceModel->groupedDonor(district)) {
+        std::vector<int> matches;
+        auto checkCandidate = [&](int id) {
+          auto found = currentElection.candidates.find(id);
+          if (found == currentElection.candidates.end() ||
+              candidateNameMatchScore(found->second.name,donor->candidate) < 1000) return;
+          auto affiliation = currentElection.parties.find(found->second.party);
+          if (affiliation == currentElection.parties.end() || affiliation->second.name != donor->affiliation) return;
+          int const mapped = mapPartyId(id,false,previousElection,currentElection);
+          if (mapped >= project.parties().count() && mapped < IndependentPartyIdOffset) matches.push_back(mapped);
+        };
+        if (roster != currentElection.liveCandidateRosters.end() && !roster->second.empty()) {
+          for (int id : roster->second) checkCandidate(id);
+        } else {
+          for (auto const& [id, counts] : currentSeatIt->second.fpVotes) checkCandidate(id);
+        }
+        if (matches.size() == 1) seat.groupedPreferenceDonor = matches.front();
+        else run.recordWarning(SimulationRun::WarningCategory::MissingRankedPreferenceSettings,district,
+          "Cannot identify grouped preference source " + donor->candidate + " (" + donor->affiliation +
+          ") in " + seat.name + ". Using ordinary Others preferences.");
+      }
       if (incumbent) {
         auto const matchesIncumbent = [&](int id) {
           auto const candidate = currentElection.candidates.find(id);
@@ -5181,7 +5216,8 @@ void Election::prepareSeatTppProjectionSensitivities(int seatIndex) {
 }
 
 void Election::recomposeSeatFpVotes(int seatIndex) {
-  if (auto const& final = seats[seatIndex].finalResult) {
+  auto const& district = seats[seatIndex];
+  if (auto const& final = district.finalResult ? district.finalResult : district.distributionInProgress) {
     seats[seatIndex].node.fpVotesProjected = {final->fp.begin(),final->fp.end()};
     seats[seatIndex].node.fpCompletion = seats[seatIndex].node.fpConfidence = 1;
     return;

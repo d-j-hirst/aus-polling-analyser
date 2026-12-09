@@ -2,6 +2,7 @@
 
 #include "CoalitionPreference.h"
 #include "IndependentCandidacy.h"
+#include "PublishedPiles.h"
 
 // A compulsory-preferential count for a simulated district. Each source is
 // the set of ballots with the same original first preference. One ranking
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <istream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -54,6 +56,8 @@ struct CountObservation {
 // Read all revisions and choose one per district as of a particular feed.
 // The cutoff is an ISO timestamp in the source's clock or with an explicit
 // offset. Input observations always specify their UTC offset explicitly.
+// Compare an offset-dated publication with the election clock of a live or replay capture.
+bool publishedBy(std::string_view available, std::string_view cutoff, std::string_view jurisdiction);
 std::map<std::string, CountObservation> loadCountObservations(std::istream& input,
 	std::string_view cutoff, std::string_view jurisdiction);
 
@@ -106,6 +110,9 @@ class RankingProfile {
 public:
 	RankingProfile(std::vector<Ranking> rankings, Shares weights);
 	std::vector<double> allocate(std::span<int const> survivors) const;
+	// Sample the order of individually modelled recipients. Arrival times
+	// also let the district insert its individually identified grouped minors.
+	void sampleTimes(PublishedPiles::Engine& rng, std::vector<std::pair<int,double>>& times) const;
 
 private:
 	struct PreparedOrder {
@@ -161,6 +168,7 @@ struct Source {
 	// on the current ballot, including a principal using the emerging slot.
 	bool confirmedIndependent = false;
 	bool matchesConfiguredIncumbent = true; // Current ballot still contains the named incumbent.
+	double groupedDonorPrimary = 0.; // Identified portion of Others, as a fraction of all district FP.
 };
 
 struct PairResult {
@@ -203,6 +211,7 @@ struct CountResult {
 	// An empty map identifies draws using the ordinary ranking count.
 	Shares jointThreeCandidateFlows;
 	bool jointThreeCandidateIncompatible = false;
+	bool usedPublishedPiles = false;
 };
 
 // Each sensitivity count changes one assumption for the same district draw.
@@ -229,6 +238,17 @@ public:
 	static std::optional<Model> load(std::istream& input, Roles roles,
 		std::span<District const> districts, ConfiguredFlows const& configuredFlows,
 		std::map<std::string, int> const& partyCodes = {});
+	// Historical comparisons apply to a named candidate's original ballots
+	// only when the live feed identifies that candidate in the grouped vote.
+	struct GroupedDonor {
+		std::string candidate, affiliation;
+		double greensOverLabor, laborOverCoalition;
+		int associatedParty;
+		std::array<double,3> associatedFirst; // conditional on GRN, ALP or LIB leading the three
+	};
+	void loadGroupedDonors(std::istream& input, std::span<District const> districts,
+		std::map<std::string,int> const& partyCodes);
+	GroupedDonor const* groupedDonor(int district) const;
 
 	struct ElectionDraw {
 		std::uint64_t seed = 0;
@@ -246,7 +266,9 @@ public:
 		bool namedIndependentMatches = true, PreparedCountObservation const* observation = nullptr,
 		std::optional<ThreeCandidateCountContext> countContext = {},
 		std::optional<CoalitionPreference::Leakage> partnerLeakage = {},
-		SharedThreeWay const* sharedThree = nullptr) const;
+		SharedThreeWay const* sharedThree = nullptr, std::optional<Pair> officialPair = {},
+		PublishedPiles::District const* distribution = nullptr, std::optional<PublishedPiles::Target> target = {},
+		std::vector<PublishedPiles::RoundProjection>* projections = nullptr) const;
 	// Compare the observed donor mix with its predicted rankings before this
 	// sample was used locally. Add at most one district of evidence per call.
 	bool addThreeWayEvidence(SharedThreeWay& shared, int district,
@@ -353,7 +375,18 @@ private:
 		BallotRankings general;
 		std::optional<BallotRankings> historical{};
 		double historicalWeight = 0.0;
+		std::shared_ptr<BallotRankings const> groupedDonor{};
+		double groupedDonorPrimary = 0.;
 	};
+	PairResult continuePublishedDistribution(int district, PublishedPiles::District const& distribution,
+		std::span<SourceProfile const> profiles, double nationalIncoming, std::uint64_t seed,
+		std::optional<PublishedPiles::Target> countedTarget, std::vector<PublishedPiles::RoundProjection>* projections) const;
+	std::map<int,GroupedDonor> groupedDonors;
+	BallotRankings groupedDonorRankings(GroupedDonor const& evidence, int district,
+		std::span<Source const> ballot, double classicRate, ElectionDraw const& election,
+		std::uint64_t localSeed) const;
+	bool matchDistrictTpp(int district, std::span<Source const> ballot, double labor,
+		double leakage, double tpp, ElectionDraw const& election, Shares& rates, ClassicCheck& check) const;
 	std::vector<SourceProfile> buildSourceProfiles(int district, std::span<Source const> ballot,
 		Shares const& primaries, CoalitionPreference::Leakage leakage, double nationalIncoming, bool dual, bool classicAvailable,
 		Shares const& classicRates, ElectionDraw const& election, Sensitivity sensitivity,
@@ -368,7 +401,7 @@ private:
 		ThreeCandidateCountContext context, int district, std::span<Source const> ballot,
 		Shares const& primaries, std::vector<int> candidates, double laborTpp,
 		bool dual, CoalitionPreference::Leakage leakage, double nationalIncoming, ElectionDraw const& election,
-		bool namedIndependentMatches) const;
+		bool namedIndependentMatches, std::optional<Pair> officialPair) const;
 	bool applyHistoricalTransfer(std::vector<Ranking>& rankings, Shares const& weights, int district,
 		int source, int independent, Shares const& primaries, ElectionDraw const& election,
 		bool namedIndependentMatches, std::uint64_t localSeed) const;

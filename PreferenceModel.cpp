@@ -49,6 +49,9 @@ namespace {
 
 constexpr double Roundoff = 1e-12;
 constexpr double TotalTolerance = 1e-8;
+// Private key for the measured component of Others during TPP reconciliation
+// and random sampling. It is never an election candidate or a final-pair ID.
+constexpr int GroupedDonorKey = -9876;
 // The sparse evidence for Labor ballots in these contests supports a broad
 // starting assumption. A 6.5 district concentration gives about 20 points of
 // total standard deviation at a 60% centre with the usual election spread.
@@ -669,6 +672,20 @@ PairResult finalPair(std::span<int const> candidates, std::span<double const> to
 	return {{candidates[0], candidates[1]}, totals[0], {}};
 }
 
+// Usually the smallest pile is excluded. Once the official last two are known,
+// only the other piles can be excluded. This keeps the same ranked ballots
+// and measured preference flows available when estimating the final margin.
+size_t nextExclusion(std::span<int const> candidates, std::span<double const> totals,
+	std::optional<Pair> const& officialPair) {
+	if (!officialPair) return std::min_element(totals.begin(), totals.end()) - totals.begin();
+	size_t lowest = candidates.size();
+	for (size_t i = 0; i < candidates.size(); ++i) {
+		if (candidates[i] == (*officialPair)[0] || candidates[i] == (*officialPair)[1]) continue;
+		if (lowest == candidates.size() || totals[i] < totals[lowest]) lowest = i;
+	}
+	return lowest;
+}
+
 // A neighbouring Liberal/National pair in outside voters' rankings has the
 // combined attraction of a single Coalition slot. The sampled ordering
 // within the slot applies throughout the count, even if both are finalists.
@@ -718,15 +735,21 @@ std::vector<double> allocateBallots(std::span<int const> survivors,
 				for (std::size_t i = 0; i < totals.size(); ++i) totals[i] += shares[i] * primary;
 			}
 		};
+		double const remaining = profile.primary - profile.groupedDonorPrimary;
+		if (profile.groupedDonor) allocate(*profile.groupedDonor, profile.groupedDonorPrimary);
 		if (profile.historical) {
-			allocate(profile.general, (1.0 - profile.historicalWeight) * profile.primary);
-			allocate(*profile.historical, profile.historicalWeight * profile.primary);
+			allocate(profile.general, (1.0 - profile.historicalWeight) * remaining);
+			allocate(*profile.historical, profile.historicalWeight * remaining);
 		}
-		else allocate(profile.general, profile.primary);
+		else allocate(profile.general, remaining);
 	}
 	return totals;
 }
 
+}
+
+bool publishedBy(std::string_view available, std::string_view cutoff, std::string_view jurisdiction) {
+	return observationInstant(available, jurisdiction, true) <= observationInstant(cutoff, jurisdiction, false);
 }
 
 std::map<std::string, CountObservation> loadCountObservations(std::istream& input,
@@ -869,6 +892,28 @@ RankingProfile::RankingProfile(std::vector<Ranking> rankings, Shares weights)
 			[](auto const& value) { return !std::isfinite(value.second) || value.second <= 0.0; })) {
 		throw std::invalid_argument("Preference group fractions must sum to one and weights must be positive.");
 	}
+}
+
+void RankingProfile::sampleTimes(PublishedPiles::Engine& rng, std::vector<std::pair<int,double>>& times) const
+{
+	// Choose one supported ordering of the core parties. The waiting time
+	// until each following core party, and the separate arrivals of additional
+	// recipients, implement the same probabilities as allocate() below.
+	auto unit = [&]() { return std::generate_canonical<double,53>(rng); };
+	double u=unit();
+	auto selected=&orders.back();
+	for (auto const& group : orders) {
+		u-=group.ranking.fraction;
+		if (u<=0.) { selected=&group; break; }
+	}
+	times.clear();
+	double elapsed=0.;
+	for (size_t i=0; i<selected->ranking.order.size(); ++i) {
+		elapsed-=std::log1p(-unit())/selected->remainingCoreWeights[i];
+		times.emplace_back(selected->ranking.order[i],elapsed);
+	}
+	for (auto [id,rate] : recipientWeights) if (!std::binary_search(core.begin(),core.end(),id))
+		times.emplace_back(id,-std::log1p(-unit())/rate);
 }
 
 std::vector<double> RankingProfile::allocate(std::span<int const> survivors) const
@@ -2225,8 +2270,118 @@ std::vector<Model::SourceProfile> Model::buildSourceProfiles(int district,
 			profiles.push_back(std::move(*general));
 		}
 		else profiles.push_back({source.id, source.primary, std::move(prepared)});
+		if (source.id == roles.others && source.groupedDonorPrimary > 0.) {
+			if (auto evidence = groupedDonor(district)) {
+				auto rate = classicRates.find(GroupedDonorKey);
+				double const classic = rate == classicRates.end() ? evidence->laborOverCoalition : rate->second;
+				auto& profile = profiles.back();
+				profile.groupedDonorPrimary = source.groupedDonorPrimary;
+				profile.groupedDonor = std::make_shared<BallotRankings>(
+					groupedDonorRankings(*evidence,district,ballot,classic,election,localSeed));
+			}
+		}
 	}
 	return profiles;
+}
+
+void Model::loadGroupedDonors(std::istream& input, std::span<District const> districts,
+	std::map<std::string,int> const& partyCodes)
+{
+	auto const settings = json::parse(input);
+	if (!settings.is_object()) throw std::invalid_argument("Expected grouped preference evidence by district.");
+	for (auto const& [name,row] : settings.items()) {
+		auto district = std::ranges::find(districts,name,&District::name);
+		auto ally = partyCodes.find(row.at("associated_party").get<std::string>());
+		if (district == districts.end() || ally == partyCodes.end() || ally->second == roles.greens ||
+			ally->second == roles.labor || ally->second == roles.liberal || ally->second == roles.national ||
+			ally->second == roles.others)
+			throw std::invalid_argument("Unknown district or invalid associated party in grouped preference evidence for " + name);
+		auto const& placements = row.at("associated_first_given_leader");
+		if (!placements.is_array() || placements.size()!=3)
+			throw std::invalid_argument("Expected three associated-party rates for " + name);
+		GroupedDonor evidence{row.at("candidate"),row.at("affiliation"),row.at("greens_over_labor"),
+			row.at("labor_over_coalition"),ally->second,placements.get<std::array<double,3>>()};
+		if (evidence.candidate.empty() || evidence.affiliation.empty() || !fraction(evidence.greensOverLabor) ||
+			!fraction(evidence.laborOverCoalition) || !std::ranges::all_of(evidence.associatedFirst,fraction))
+			throw std::invalid_argument("Missing identity or invalid grouped preference rate in " + name);
+		groupedDonors.emplace(static_cast<int>(district-districts.begin()),std::move(evidence));
+	}
+}
+
+Model::GroupedDonor const* Model::groupedDonor(int district) const {
+	auto found = groupedDonors.find(district);
+	return found == groupedDonors.end() ? nullptr : &found->second;
+}
+
+// Fit the named component and the remaining Others as separate sources of
+// Labor–Coalition preferences. Their primaries still sum to the original
+// group. This keeps the local TPP count fixed when a component is far more
+// Labor-leaning than the average voter in the group.
+bool Model::matchDistrictTpp(int district, std::span<Source const> ballot, double labor,
+	double leakage, double tpp, ElectionDraw const& election, Shares& rates, ClassicCheck& check) const
+{
+	auto const* evidence = groupedDonor(district);
+	if (evidence) {
+		auto it = std::ranges::find(ballot,roles.others,&Source::id);
+		if (it != ballot.end() && it->groupedDonorPrimary > 0.) {
+			auto separate = std::vector<Source>(ballot.begin(),ballot.end());
+			auto donor = *it;
+			donor.id = GroupedDonorKey;
+			donor.primary = it->groupedDonorPrimary;
+			donor.classicRate = election.central || !sampleUncertainty ? evidence->laborOverCoalition :
+				drawBeta(evidence->laborOverCoalition,70,key(election.seed,district,GroupedDonorKey,400));
+			separate[it-ballot.begin()].primary -= donor.primary;
+			separate.push_back(donor);
+			return matchClassicTpp(separate,roles,labor,leakage,tpp,rates,check);
+		}
+	}
+	return matchClassicTpp(ballot,roles,labor,leakage,tpp,rates,check);
+}
+
+// Two original-ballot comparisons constrain the Greens–Labor and Labor–
+// Coalition orders. They do not identify all six three-candidate rankings.
+// The unmeasured conditional choices below are broad assumptions. Preserve
+// both comparisons on the same ballots as successive candidates are excluded.
+Model::BallotRankings Model::groupedDonorRankings(GroupedDonor const& evidence, int district,
+	std::span<Source const> ballot, double laborOverCoalition, ElectionDraw const& election,
+	std::uint64_t localSeed) const
+{
+	auto sample = [&](double mean,double concentration,int branch) {
+		return election.central || !sampleUncertainty ? mean : drawBeta(mean,concentration,key(localSeed,district,GroupedDonorKey,branch));
+	};
+	// The concentrations allow differences between electorates and elections.
+	// We give the measured two-way comparisons more precision than the
+	// unobserved orders within either side of the TPP.
+	double const greenOverLabor = sample(evidence.greensOverLabor,22,401);
+	double const right = 1.-laborOverCoalition;
+	double const greenOnRight = std::clamp(right*sample(.40,8,402),
+		std::max(0.,greenOverLabor-laborOverCoalition),std::min(right,greenOverLabor));
+	double const greenOnLeft = greenOverLabor-greenOnRight;
+	double const laborFirst = std::max(0.,laborOverCoalition-greenOnLeft);
+	double const laborGreen = laborFirst*sample(.70,10,403);
+	double const greenLiberal = greenOnRight*sample(.40,8,404);
+	int const g=roles.greens, a=roles.labor, l=roles.liberal;
+	Rankings core{{{g,a,l},greenOnLeft},{{a,g,l},laborGreen},{{a,l,g},laborFirst-laborGreen},
+		{{g,l,a},greenLiberal},{{l,g,a},greenOnRight-greenLiberal},{{l,a,g},std::max(0.,right-greenOnRight)}};
+	// The state exclusion included inherited votes. Use it to guide how often
+	// the associated party is placed first, varying this much more than an
+	// exact count of the candidate's original ballots would warrant.
+	std::array const first{sample(evidence.associatedFirst[0],18,405),
+		sample(evidence.associatedFirst[1],12,406),sample(evidence.associatedFirst[2],10,407)};
+	Rankings orders;
+	for (auto const& order : core) {
+		double const above = first[order.order.front()==g ? 0 : order.order.front()==a ? 1 : 2];
+		addPlacement(orders,order,evidence.associatedParty,0,above);
+		addPlacement(orders,order,evidence.associatedParty,order.order.size(),1.-above);
+	}
+	// With no measured order for ON or independents, retain the ordinary
+	// proximity rule for a strongly left-wing donor.
+	Source const donor{GroupedDonorKey,0.,0,proximityForConsistency(2),laborOverCoalition};
+	Shares weights;
+	for (auto const& recipient : ballot) if (recipient.id!=roles.others)
+		weights[recipient.id]=recipientWeight(donor,recipient,district,election,localSeed);
+	for (int id : {a,l,g,evidence.associatedParty}) weights.try_emplace(id,1.);
+	return {RankingProfile(std::move(orders),std::move(weights)),true};
 }
 
 // Expose the identity only where the live ballot must verify a historical
@@ -2447,8 +2602,10 @@ bool Model::addThreeWayEvidence(SharedThreeWay& shared, int district,
 		leakage = {exchange/lib,exchange/nat,false};
 	}
 	ClassicCheck check;
-	if (!matchClassicTpp(sources,roles,primaries.at(roles.labor),dual ? leakage.reference(lib,nat) : 0.,
-		laborTpp,rates,check)) return false;
+	ElectionDraw reference;
+	reference.central = true;
+	if (!matchDistrictTpp(district,sources,primaries.at(roles.labor),dual ? leakage.reference(lib,nat) : 0.,
+		laborTpp,reference,rates,check)) return false;
 
 	// Average over ranking draws for the actual mix of sampled donor ballots.
 	// This small deterministic integration runs once per sample per forecast;
@@ -2532,11 +2689,79 @@ static std::optional<ThreeWayCarry> applySharedThreeWay(SharedThreeWay const& sh
 	return {};
 }
 
+// Give every named candidate a place in the count while keeping the original
+// preference source of every paper. The reporting party is looked up only once
+// the last two people are known. The counted TCP target varies with the live draw.
+PairResult Model::continuePublishedDistribution(int district, PublishedPiles::District const& distribution,
+    std::span<SourceProfile const> profiles, double nationalIncoming, std::uint64_t seed,
+    std::optional<PublishedPiles::Target> countedTarget, std::vector<PublishedPiles::RoundProjection>* projections) const
+{
+	auto const& people=distribution.candidates;
+	std::vector<SourceProfile const*> donors;
+	double represented=0.;
+	int representedCount=0;
+	for (auto const& c : people) {
+		auto donor=std::ranges::find(profiles,c.source,&SourceProfile::id);
+		if (c.votes && donor==profiles.end()) throw std::logic_error("Missing original source for a published pile.");
+		donors.push_back(donor==profiles.end()?nullptr:&*donor);
+		if (c.source!=roles.others && c.report==c.source && c.votes>0) {
+			represented+=c.votes;
+			++representedCount;
+		}
+	}
+	double const reference=representedCount?represented/representedCount:
+		std::accumulate(people.begin(),people.end(),0.,[](double n,auto const& c){return n+c.votes;})/people.size();
+	PublishedPiles::Engine rng(RandomGenerator::mixKey(seed,0x50494c450000ULL+district));
+	std::vector<std::tuple<double,int,int>> positions(people.size());
+	std::vector<std::pair<int,double>> times;
+	auto sample = [&](int origin, PublishedPiles::Engine& engine) {
+		auto const& donor=*donors[origin];
+		auto unit=[&]() {return std::generate_canonical<double,53>(engine);};
+		auto const* profile=&donor.general;
+		if (donor.groupedDonor && distribution.namedDonorFeed==people[origin].feed) profile=donor.groupedDonor.get();
+		else if (donor.historical && unit()<donor.historicalWeight) profile=&*donor.historical;
+		profile->ranking.sampleTimes(engine,times);
+		bool nationalFirst=unit()<nationalIncoming;
+		for (int i=0; i<int(people.size()); ++i) {
+			auto const& c=people[i];
+			int role=c.source, withinSlot=0;
+			if (profile->coalitionSlot && (role==roles.liberal || role==roles.national)) {
+				withinSlot=(role==roles.national)!=nationalFirst;
+				role=roles.liberal;
+			}
+			auto time=std::ranges::find(times,role,&std::pair<int,double>::first);
+			// Each otherwise grouped candidate can receive preferences. The
+			// trial gives them attraction proportional to FP, relative to the
+			// average individually modelled candidate. Half a vote gives a
+			// printed zero a small chance of receiving a transfer.
+			double arrival=-1.;
+			if (i!=origin) arrival=c.source!=roles.others && c.report==c.source && time!=times.end()
+				? time->second : -std::log1p(-unit())*reference/std::max(.5,double(c.votes));
+			positions[i]={arrival,withinSlot,i};
+		}
+		std::sort(positions.begin(),positions.end());
+		PublishedPiles::Order order;
+		order.reserve(people.size());
+		for (auto const& entry : positions) order.push_back(std::get<2>(entry));
+		return order;
+	};
+	auto continued=PublishedPiles::count(distribution,countedTarget,rng,sample,projections);
+	auto [a,b]=continued.candidates;
+	PairResult result{{people[a].report,people[b].report},continued.firstShare,{}};
+	if (result.candidates[0]>result.candidates[1]) {
+		std::swap(result.candidates[0],result.candidates[1]);
+		result.firstShare=1.-result.firstShare;
+	}
+	return result;
+}
+
 CountResult Model::count(int district, std::span<Source const> sources,
 	double laborTpp, double nationalIncoming, ElectionDraw const& election, Sensitivity sensitivity,
 	bool reportFinalSources, bool namedIndependentMatches, PreparedCountObservation const* observation,
 	std::optional<ThreeCandidateCountContext> countContext,
-	std::optional<CoalitionPreference::Leakage> partnerLeakage, SharedThreeWay const* sharedThree) const
+	std::optional<CoalitionPreference::Leakage> partnerLeakage, SharedThreeWay const* sharedThree,
+	std::optional<Pair> officialPair, PublishedPiles::District const* distribution,
+	std::optional<PublishedPiles::Target> countedTarget, std::vector<PublishedPiles::RoundProjection>* projections) const
 {
 	CountResult result;
 	result.laborTpp = laborTpp;
@@ -2550,17 +2775,26 @@ CountResult Model::count(int district, std::span<Source const> sources,
 	double total = 0.0;
 	std::vector<int> candidates;
 	for (auto const& source : ballot) {
-		if (!fraction(source.primary) || !fraction(source.classicRate) ||
+		if (!fraction(source.primary) || !fraction(source.classicRate) || !fraction(source.groupedDonorPrimary) ||
+			source.groupedDonorPrimary > source.primary || (source.groupedDonorPrimary > 0. && source.id != roles.others) ||
 			!std::isfinite(source.proximityBase) || source.proximityBase <= 0.0 ||
 			!primaries.emplace(source.id, source.primary).second) {
 			result.issue = "Invalid or repeated original source on the district ballot.";
 			return result;
 		}
 		total += source.primary;
-		if (source.primary > 0.0 && source.id != roles.others) candidates.push_back(source.id);
+		bool confirmed = officialPair && (source.id == (*officialPair)[0] || source.id == (*officialPair)[1]);
+		if ((source.primary > 0.0 || confirmed) && source.id != roles.others) candidates.push_back(source.id);
 	}
-	if (std::abs(total - 1.0) > TotalTolerance || candidates.size() < 2) {
+	if (std::abs(total - 1.0) > TotalTolerance || (!distribution && candidates.size() < 2)) {
 		result.issue = "The district needs two candidates and a complete first-preference account.";
+		return result;
+	}
+	if (!distribution && officialPair && ((*officialPair)[0] >= (*officialPair)[1] ||
+		std::any_of(officialPair->begin(), officialPair->end(), [&](int id) {
+			return std::find(candidates.begin(), candidates.end(), id) == candidates.end();
+		}))) {
+		result.issue = "Confirmed finalists do not match the district ballot.";
 		return result;
 	}
 
@@ -2579,23 +2813,31 @@ CountResult Model::count(int district, std::span<Source const> sources,
 		leakage = {common/liberal,common/national,false};
 	}
 	double const referenceLeak = dual ? leakage.reference(liberal,national) : 0.;
-	if (observation && !observation->candidateTotals.empty() && countContext && classicAvailable
+	if (!distribution && observation && !observation->candidateTotals.empty() && countContext && classicAvailable
 		&& sensitivity == Sensitivity::None) {
 		auto joint = countWithThreeCandidateTotals(*observation, *countContext, district, ballot, primaries,
-			candidates, laborTpp, dual, leakage, nationalIncoming, election, namedIndependentMatches);
+			candidates, laborTpp, dual, leakage, nationalIncoming, election, namedIndependentMatches, officialPair);
 		if (joint) return std::move(*joint);
 		// A candidate account that cannot fit these FP draws should not force
 		// a pairing or discard the draw. Use the ordinary count in this case.
 		result.jointThreeCandidateIncompatible = true;
-		observation = nullptr;
+		// With officially known finalists, keep the measured source flows as
+		// preference evidence even when these particular three-pile totals
+		// would eliminate one of them. The published pair takes precedence.
+		if (!officialPair) observation = nullptr;
 		sharedThree = nullptr; // Its own evidence must not return via another district.
 	}
 	bool const matchTpp = classicAvailable && sensitivity != Sensitivity::WithoutClassicTppMatching;
 	Shares classicRates;
-	if (matchTpp && !matchClassicTpp(ballot, roles, labor, referenceLeak,
-		laborTpp, classicRates, result.classic)) {
-		result.status = Status::InfeasibleClassicTpp;
-		return result;
+	if (matchTpp && !matchDistrictTpp(district, ballot, labor, referenceLeak,
+		laborTpp, election, classicRates, result.classic)) {
+		if (!distribution) {
+			result.status = Status::InfeasibleClassicTpp;
+			return result;
+		}
+		// A TPP draw incompatible with certified FP cannot undo an exclusion.
+		// Keep the unadjusted ranked source flows for this draw instead.
+		classicRates.clear();
 	}
 
 	// The same source profiles supply every exclusion and the final pair.
@@ -2605,6 +2847,13 @@ CountResult Model::count(int district, std::span<Source const> sources,
 		profiles = conditionOnCountObservation(std::move(profiles), *observation, district, ballot,
 			primaries, leakage, dual, classicAvailable, classicRates, nationalIncoming,
 			election, sensitivity, namedIndependentMatches, result.conditionedOnLiveSample);
+	}
+
+	if (distribution) {
+		result.final=continuePublishedDistribution(district,*distribution,profiles,nationalIncoming,election.seed,countedTarget,projections);
+		result.usedPublishedPiles=true;
+		result.status=Status::Compared;
+		return result;
 	}
 
 	if (matchTpp) {
@@ -2623,12 +2872,15 @@ CountResult Model::count(int district, std::span<Source const> sources,
 	// original ballots of all excluded sources. Only the surviving set
 	// changes. An inherited ballot therefore keeps its own source ranking.
 	std::optional<ThreeWayCarry> carry;
+	// Once the commission identifies the last two, each original ballot goes
+	// to its higher-ranked finalist. The preference rates still vary by draw.
+	// No probability is spent on other pairs and no simulated draw is rejected
+	// just because its earlier exclusion order would have differed.
 	while (candidates.size() > 2) {
 		auto totals = allocateBallots(candidates, profiles, roles, nationalIncoming);
 		if (sharedThree && !observation && sensitivity == Sensitivity::None && candidates.size()==3)
 			carry = applySharedThreeWay(*sharedThree,candidates,profiles,roles,nationalIncoming,totals);
-		auto const lowest = std::min_element(totals.begin(), totals.end());
-		candidates.erase(candidates.begin() + (lowest - totals.begin()));
+		candidates.erase(candidates.begin() + nextExclusion(candidates, totals, officialPair));
 	}
 	auto totals = allocateBallots(candidates, profiles, roles, nationalIncoming);
 	Shares firstCandidateChange;
@@ -2686,7 +2938,7 @@ std::optional<CountResult> Model::countWithThreeCandidateTotals(PreparedCountObs
 	ThreeCandidateCountContext context, int district, std::span<Source const> ballot,
 	Shares const& primaries, std::vector<int> candidates, double laborTpp,
 	bool dual, CoalitionPreference::Leakage leakage, double nationalIncoming, ElectionDraw const& election,
-	bool namedIndependentMatches) const
+	bool namedIndependentMatches, std::optional<Pair> officialPair) const
 {
 	auto const& published = observation.candidateTotals;
 	if (published.size() != 3 || !published.contains(roles.labor)
@@ -2710,6 +2962,9 @@ std::optional<CountResult> Model::countWithThreeCandidateTotals(PreparedCountObs
 	}
 	std::array const sampledRecipients{roles.labor, coalition, thirdEntry->first};
 	std::array const recipients{roles.labor, coalition, third};
+	if (officialPair && std::any_of(officialPair->begin(),officialPair->end(),[&](int id) {
+		return std::find(recipients.begin(),recipients.end(),id) == recipients.end();
+	})) return {};
 	std::array<double, 3> fp{}, observed{}, observedTransfers{};
 	double sampledTotal = 0.0;
 	for (std::size_t i = 0; i < recipients.size(); ++i) {
@@ -2735,13 +2990,12 @@ std::optional<CountResult> Model::countWithThreeCandidateTotals(PreparedCountObs
 	if (candidates.size() > 3 && earlierExclusionsUncertain) {
 		Shares originalRates;
 		ClassicCheck originalCheck;
-		if (!matchClassicTpp(ballot, roles, fp[0], dual ? leakage.reference(share(primaries,roles.liberal),share(primaries,*roles.national)) : 0., laborTpp, originalRates, originalCheck)) return {};
+		if (!matchDistrictTpp(district, ballot, fp[0], dual ? leakage.reference(share(primaries,roles.liberal),share(primaries,*roles.national)) : 0., laborTpp, election, originalRates, originalCheck)) return {};
 		auto profiles = buildSourceProfiles(district, ballot, primaries, leakage, nationalIncoming, dual, true, originalRates,
 			election, Sensitivity::None, namedIndependentMatches);
 		while (candidates.size() > 3) {
 			auto const totals = allocateBallots(candidates, profiles, roles, nationalIncoming);
-			auto const lowest = std::min_element(totals.begin(), totals.end());
-			candidates.erase(candidates.begin() + (lowest - totals.begin()));
+			candidates.erase(candidates.begin() + nextExclusion(candidates, totals, officialPair));
 		}
 		if (std::any_of(candidates.begin(), candidates.end(), [&](int party) {
 			return std::find(recipients.begin(), recipients.end(), party) == recipients.end();
@@ -2827,6 +3081,8 @@ std::optional<CountResult> Model::countWithThreeCandidateTotals(PreparedCountObs
 	}
 
 	auto const excluded = std::min_element(threeWay.begin(), threeWay.end()) - threeWay.begin();
+	if (officialPair && (recipients[excluded] == (*officialPair)[0] || recipients[excluded] == (*officialPair)[1]))
+		return {}; // The sampled three piles cannot yield the official pair in this draw.
 	if (excluded == 2) {
 		result.final = roles.labor < coalition ? PairResult{{roles.labor, coalition}, sampledTpp, {}}
 			: PairResult{{coalition, roles.labor}, 1.0 - sampledTpp, {}};

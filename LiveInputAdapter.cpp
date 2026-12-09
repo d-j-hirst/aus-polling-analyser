@@ -369,17 +369,22 @@ LiveData::CountProgress reportedCountProgress(Results2::Election const& source, 
     // independents or different candidates from the same party.
     std::map<std::string,std::set<int>> publishedPairs;
     std::set<std::string> finalDistricts;
+    std::set<std::string> finalPrimaries;
     bool const ecsa = isEcsa(source);
     for (auto const& [id,seat] : source.seats) {
         if (seat.finalResult) finalDistricts.insert(seat.name);
+        if (seat.distributionInProgress) finalPrimaries.insert(seat.name);
         // SA's explicit zero reset can retain the same names. Recovered
         // positive counts for those names are modelling evidence only.
-        publishedPairs.emplace(seat.name,publishedPair(seat,ecsa));
+        if (seat.distributionInProgress && seat.distributionInProgress->finalists) {
+            auto const& pair = *seat.distributionInProgress->finalists;
+            publishedPairs.emplace(seat.name,std::set<int>{pair.begin(),pair.end()});
+        } else publishedPairs.emplace(seat.name,publishedPair(seat,ecsa));
     }
     LiveData::CountProgress result;
     for (auto const& record : effective.records) {
         if (finalDistricts.contains(record.district)) continue;
-        if (record.fp.votes) result.fpVotes += total(*record.fp.votes);
+        if (record.fp.votes && !finalPrimaries.contains(record.district)) result.fpVotes += total(*record.fp.votes);
         if (!record.tcp.votes) continue;
         auto pair = publishedPairs.find(record.district);
         // A missing or ambiguous source pairing is not evidence that the old
@@ -390,6 +395,8 @@ LiveData::CountProgress reportedCountProgress(Results2::Election const& source, 
     for (auto const& [id,seat] : source.seats) if (seat.finalResult) {
         for (auto const& [c,v] : seat.finalResult->fp) result.fpVotes += v;
         for (auto const& [c,v] : seat.finalResult->tcp) result.tcpVotes += v;
+    } else if (seat.distributionInProgress) {
+        for (auto const& [c,v] : seat.distributionInProgress->fp) result.fpVotes += v;
     }
     return result;
 }
@@ -433,7 +440,7 @@ std::map<std::string,Record> apply(Results2::Election& election, Snapshot const&
         }
         // Booth recovery remains inspectable, but a separately validated final
         // district summary has its own authority and closes this district.
-        if (seat.finalResult) seat.fpFinalised = true;
+        if (seat.finalResult || seat.distributionInProgress) seat.fpFinalised = true;
     }
     return handover;
 }

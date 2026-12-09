@@ -500,6 +500,8 @@
     <ClInclude Include="RetainedLiveState.h" />
     <ClInclude Include="LiveInputWarningPanel.h" />
     <ClInclude Include="LiveInputAdapter.h" />
+    <ClInclude Include="LiveDistrictDistribution.h" />
+    <ClInclude Include="PublishedPiles.h" />
     <ClInclude Include="LiveInputRecovery.h" />
     <ClInclude Include="LiveDirectionalRecheck.h" />
     <ClInclude Include="LiveInputHistory.h" />

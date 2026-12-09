@@ -2879,6 +2879,7 @@ bool SimulationPreparation::preparePreferenceModel()
 	run.preferenceCountSummaries.clear();
 	run.coalitionMatchupSummaries.clear();
 	run.classicTppSummaries.assign(run.isLiveAutomatic() ? project.seats().count() : 0,{});
+	run.distributionProjections.clear();
 	run.statewidePreferenceSamples.clear();
 
 	// Resolve party and independent identities after roster preparation. The
@@ -2888,6 +2889,8 @@ bool SimulationPreparation::preparePreferenceModel()
 	// same model that will predict the seat winners.
 	auto const& fileName = inputFile(SimulationInputs::File::PreferenceModel);
 	auto input = run.preparationInputs->open(fileName);
+	if (!input && run.preparationInputs->has(SimulationInputs::File::GroupedPreferenceEvidence))
+		throw Exception("Grouped candidate preferences require the missing ranked preference file: " + fileName);
 	if (!input) return false;
 	// Use the project's own ballot roles. South Australia lists One Nation
 	// as ON. In the 2022 Victorian replay those candidates belong to Others,
@@ -2954,6 +2957,11 @@ bool SimulationPreparation::preparePreferenceModel()
 	}
 	try {
 		run.preferenceModel = PreferenceModel::Model::load(input, roles, districts, run.ncPreferenceFlow, partyCodes);
+		if (run.preparationInputs->has(SimulationInputs::File::GroupedPreferenceEvidence)) {
+			auto grouped = run.preparationInputs->open(inputFile(SimulationInputs::File::GroupedPreferenceEvidence));
+			if (!grouped || !run.preferenceModel) throw std::invalid_argument("Grouped candidate preferences require the evidence file and ranked preferences.");
+			run.preferenceModel->loadGroupedDonors(grouped, districts, partyCodes);
+		}
 	}
 	catch (std::exception const& error) {
 		throw Exception("Invalid preference model in " + fileName + ": " + error.what());

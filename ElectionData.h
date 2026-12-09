@@ -193,8 +193,13 @@ namespace Results2 {
 			std::map<int, int> fp, tcp, tpp;
 			std::string basis;
 			std::optional<int> winner; // Published Elected candidate, including a resolved tie.
+			std::optional<std::array<int, 2>> finalists; // Official identities even before the final total.
+			std::vector<std::map<int,int>> stages{};
+			std::optional<int> nextExcluded{};
+			bool distributionStarted = false;
 		};
 		std::optional<FinalResult> finalResult;
+		std::optional<FinalResult> distributionInProgress; // Final FP, possibly with a confirmed pair.
 		// Published aggregate TPP, including progressive classic counts. Its
 		// presence or a positive value alone does not establish finalisation.
 		std::map<int, int> publishedTpp;

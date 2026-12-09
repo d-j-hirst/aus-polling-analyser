@@ -72,6 +72,10 @@ def decision(group, threshold=10):
     reporting = group.get('tcp_reporting_changes', {})
     votes = max(votes, reporting.get('votes_for_activity_threshold', 0))
     if votes == 0:
+        if 'distribution_stories' in group:
+            # Official transfers can arrive independently of the results feed.
+            # A later stage after an absolute majority needs no further prose.
+            return 'distribution_update' if group['distribution_stories'] else 'minor_changes'
         return 'no_new_counting'
     if group.get('noteworthy_booth_warnings'):
         return 'request'
@@ -99,7 +103,7 @@ def comparison_period(window, seconds):
 
 def notice(group, window):
     kind = group.get('commentary_decision')
-    if kind not in ('no_new_counting', 'minor_changes', 'call_update', 'revised_forecast'):
+    if kind not in ('no_new_counting', 'minor_changes', 'call_update', 'revised_forecast', 'distribution_update'):
         return None
     period = comparison_period(window, group.get('actual_seconds'))
     text = (f'No new counting occurred {period}.' if kind == 'no_new_counting' else

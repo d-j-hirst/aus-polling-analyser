@@ -1197,8 +1197,28 @@ void testRetainedTppThroughFpRecheck() {
     assert(reconciled && reconciled->lower == 549 && reconciled->upper == 550);
 }
 
+void testDistributionTarget()
+{
+    PublishedPiles::District d;
+    d.candidates={{10,0,0,0,0,400,"A"},{20,1,1,1,1,400,"B"},{30,-1,77,-3,-3,200,"C"}};
+    std::map<int,double> measured{{0,410},{1,390}}, projected{{0,420},{1,480}};
+    LiveData::VoteCountAccount account{&measured,&projected};
+    auto target=LiveData::distributionTarget(d,account);
+    // Of the 100 outstanding papers in the indicative projection, 10 go to A.
+    // Official FP establishes 200 outstanding, implying 410+20 of 1,000.
+    assert(target && target->first==0 && target->second==1 && std::abs(target->share-.43)<1e-10);
+    measured.clear();
+    assert(!LiveData::distributionTarget(d,account));
+    measured={{0,410},{77,390}};
+    assert(!LiveData::distributionTarget(d,account));
+    measured={{0,410},{1,390}};
+    d.candidates.back().feed=1;
+    assert(!LiveData::distributionTarget(d,account));
+}
+
 int main()
 {
+    testDistributionTarget();
     testElectionScopedPartyMapping();
     testRevisedTcpAccount();
     testRetainedTppThroughFpRecheck();

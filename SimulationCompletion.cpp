@@ -434,6 +434,21 @@ void SimulationCompletion::recordNames()
 			int const partyIndex = project.parties().indexByShortCode(partyCode);
 			if (partyIndex >= 0) candidateNames[partyIndex] = candidateName;
 		}
+		auto official=run.isLiveAutomatic() && run.liveElection ? run.liveElection->getOfficialPrimaries(seat.name) : nullptr;
+		if (official && official->distribution) for (auto const& c : official->distribution->candidates) {
+			// A shared FP category still has its generic label. Name an
+			// otherwise grouped candidate only when they appear in a pairing.
+			if (c.report!=c.source && std::none_of(run.seatTcpDistribution[index].begin(),
+				run.seatTcpDistribution[index].end(),[&](auto const& row) {
+					return row.first.first==c.report || row.first.second==c.report;
+				})) continue;
+			candidateNames[c.report]=c.name;
+			if (c.report!=c.party) {
+				sim.latestReport.partyName[c.report]=sim.latestReport.partyName.at(c.party);
+				sim.latestReport.partyAbbr[c.report]=sim.latestReport.partyAbbr.at(c.party);
+				sim.latestReport.partyColour[c.report]=sim.latestReport.partyColour.at(c.party);
+			}
+		}
 		sim.latestReport.seatCandidateNames.push_back(candidateNames);
 	}
 }
@@ -749,6 +764,7 @@ void SimulationCompletion::recordFpTrends()
 {
 	auto const& model = baseModel();
 	for (auto [index, abbr] : sim.latestReport.partyAbbr) {
+		if (index<CoalitionPartnerIndex) continue; // Candidate-specific seat keys have no statewide FP trend.
 		if (index == EmergingPartyIndex) abbr = EmergingOthersCode;
 		if (index == OthersIndex) abbr = UnnamedOthersCode;
 		if (abbr == "ON") abbr = "ONP";

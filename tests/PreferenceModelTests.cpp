@@ -100,6 +100,32 @@ void checkLiberalProxyForNationals()
 	assert(otherPair == noProxy);
 }
 
+// Use a known composition to check the two directly measured comparisons.
+// The component is counted only within Others and may have anywhere from
+// none to all of its ballots. Changing its ranking must still respect TPP.
+void checkGroupedDonorPreferences()
+{
+	auto ranking = model(false);
+	auto seats = districts;
+	seats[0].name = "Broadmeadows";
+	std::ifstream evidence("analysis/Preferences/grouped/2026vic.json");
+	ranking.loadGroupedDonors(evidence,seats,{{"VS",8}});
+	assert(ranking.groupedDonor(0)->candidate == "Sue Bolton" && !ranking.groupedDonor(1));
+	std::vector<Source> ballot{{Labor,.28,1,1.8,1.},{Liberal,.30,3,1.4,0.},{Greens,.20,0,1.8,.8},
+		{OneNation,.07,4,1.4,.3},{8,.05,0,1.8,.85},{Others,.10,2,1.4,.52}};
+	auto rate = [&](Pair pair) { return ranking.referencePairRates(0,ballot,pair).at(Others); };
+	auto const genericGreen = rate({Greens,Labor});
+	ballot.back().groupedDonorPrimary = .10;
+	assert(close(rate({Greens,Labor}),.7756) && close(rate({Labor,Liberal}),.9117));
+	ballot.back().groupedDonorPrimary = .05;
+	assert(close(rate({Greens,Labor}),.5*(.7756+genericGreen)));
+	auto const count = ranking.count(0,ballot,.56,.5,ranking.drawElection(2),Sensitivity::None,true);
+	assert(count.status == Status::Compared && count.classic.maximumError < 1.e-8);
+	assert(std::count_if(count.finalSources.begin(),count.finalSources.end(),[](auto const& src) {
+		return src.id==Others && close(src.primary,.10);
+	}) == 1);
+}
+
 void checkIndependentsReceivingGroupedOthers()
 {
 	using IndependentCandidacy::OtherCandidateRoster;
@@ -333,6 +359,13 @@ void checkClassicReconciliation()
 	assert(revised.status == Status::Compared);
 	assert((revised.final.candidates == Pair{Labor, Liberal}));
 	assert(close(revised.final.firstShare, .52));
+	// An official last two can differ from the model's usual exclusions.
+	// Their margin is still calculated from this draw's original ballots.
+	auto forced = prepared.count(0, fp, .52, .5, draw, Sensitivity::None, true, true,
+		nullptr, {}, {}, nullptr, Pair{Liberal, Greens});
+	assert(forced.status == Status::Compared && (forced.final.candidates == Pair{Liberal, Greens}));
+	assert(forced.final.firstShare >= .30 && forced.final.firstShare <= .84);
+	assert(!forced.finalSources.empty());
 	assert(close(revised.classic.unadjusted, .34 + .16 * .83 + .14 * .27 + .06 * .50));
 	assert(revised.classic.largestRateChange > 0.0);
 	assert(revised.classic.pairsChecked == 1);
@@ -1399,6 +1432,10 @@ void checkJointThreeCandidateCount()
 	assert((joint.final.candidates == Pair{Liberal, Greens}));
 	assert(close(joint.laborTpp, .315 + .306 * .90 + .0165 * .50));
 	assert(close(joint.jointThreeCandidateFlows.at(Liberal), 425./740));
+	auto constrained = model->count(0, ballot, .57, .5, model->drawElection(1), Sensitivity::None,
+		true, true, &sample, ThreeCandidateCountContext{10000,false}, {}, nullptr, Pair{Labor,Liberal});
+	assert(constrained.status == Status::Compared && (constrained.final.candidates == Pair{Labor,Liberal}));
+	assert(constrained.jointThreeCandidateFlows.empty()); // The published three piles would eliminate Labor.
 	auto const countedTpp = count(sample, {10000, true});
 	assert(countedTpp.laborTpp == .57 && countedTpp.final.candidates == joint.final.candidates);
 	assert(countedTpp.jointThreeCandidateFlows == joint.jointThreeCandidateFlows);
@@ -2398,8 +2435,68 @@ void checkBroadPreferenceMovement() {
 	assert(final->laborPercent == 56. && final->sources.at(Greens).first == 45.);
 }
 
+// The last three holdings decide the next exclusion. A precise indicative
+// TCP can change the remaining split but cannot touch votes already held.
+// Two unconfigured people can both survive, including out of the same source.
+void checkPublishedHoldings()
+{
+	// Two overview rows skip an intervening exclusion. Conditioning the TCP
+	// afterwards must still reproduce both rows and every candidate's FP.
+	PublishedPiles::Papers papers;
+	for (int origin=0;origin<6;++origin) {
+		PublishedPiles::Order order{0,1,2,3,4,5};
+		std::rotate(order.begin(),order.begin()+origin,order.end());
+		papers.push_back({order,100.});
+	}
+	PublishedPiles::Field field(6,true);
+	auto opening=field;
+	PublishedPiles::Engine engine(7301);
+	PublishedPiles::confirm(papers,field,{110,120,100,170,100,-1},engine);
+	auto intermediate=field;
+	PublishedPiles::confirm(papers,field,{200,160,240,-1,-1,-1},engine);
+	PublishedPiles::guide(papers,field,{0,1,.59,.005},600,engine);
+	auto verify=[&](auto const& stage,std::vector<double> const& expected) {
+		auto observed=PublishedPiles::tally(papers,stage);
+		for (size_t i=0;i<expected.size();++i) assert(close(observed[i],expected[i]));
+	};
+	verify(opening,{100,100,100,100,100,100});
+	verify(intermediate,{110,120,100,170,100,0});
+	verify(field,{200,160,240,0,0,0});
+	auto ranking=model(false);
+	std::vector<Source> ballot{{Labor,.20,1,1.8,1.},{Liberal,.18,3,1.4,0.},
+		{Greens,.12,0,1.8,.82},{Others,.50,2,1.4,.50}};
+	for (int affiliation : {-2,-3}) {
+		PublishedPiles::District d;
+		d.candidates={{10,Labor,Labor,Labor,Labor,200,"A"},{20,Liberal,Liberal,Liberal,Liberal,180,"B"},
+			{30,Greens,Greens,Greens,Greens,120,"C"},{40,Others,40,affiliation,affiliation,250,"D"},
+			{50,Others,50,affiliation,affiliation,250,"E"}};
+		PublishedPiles::identifyFinalists(d.candidates);
+		assert(d.candidates[3].report==affiliation && d.candidates[4].report==-100051);
+		d.stages={{200,180,-1,350,270},{200,-1,-1,400,400}};
+		auto forecast=[&](std::optional<PublishedPiles::Target> target) {
+			std::vector<PublishedPiles::RoundProjection> rounds;
+			auto count=ranking.count(0,ballot,.50,.5,ranking.drawElection(705),Sensitivity::None,false,
+				true,nullptr,{},{},nullptr,{},&d,target,&rounds);
+			assert(count.usedPublishedPiles && count.status==Status::Compared);
+			assert((count.final.candidates==Pair{-100051,affiliation}));
+			assert(rounds.size()==1 && (rounds.front().people==std::vector<int>{10,40,50}));
+			auto const& r=rounds.front();
+			assert(close(r.transferPercent[0]+r.transferPercent[1],100.));
+			assert(close(r.districtPercent[0],40.+.2*r.transferPercent[0]));
+			assert(close(r.districtPercent[1],100.*count.final.firstShare));
+			return count.final.firstShare;
+		};
+		double low=forecast(PublishedPiles::Target{4,3,.20,.001});
+		double high=forecast(PublishedPiles::Target{4,3,.80,.001});
+		assert(low>=.40-1e-10 && high<=.60+1e-10 && high-low>.19);
+		assert(forecast(PublishedPiles::Target{1,2,.90,.001})==forecast({}));
+	}
+}
+
 int main()
 {
+	checkPublishedHoldings();
+	checkGroupedDonorPreferences();
 	checkIndependentsReceivingGroupedOthers();
 	checkLivePrimaryToTpp();
 	checkPartialTcpSourceMix();

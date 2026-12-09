@@ -146,6 +146,12 @@ std::shared_ptr<SimulationInputs const> SimulationInputs::capture(
 	// An operator can mark a code-only change to this election's live model.
 	// It also invalidates the live simulation's cached pre-count calculations.
 	if (simulation.isLive()) files[File::LiveMethodRevision] = "forecasts/" + term + "/live-inputs/method-revision.txt";
+	// Candidate-specific flows within Others need the live ballot to identify
+	// the candidate and measure their share. Capture that evidence with the run.
+	if (simulation.isLive()) {
+		auto const grouped = "analysis/Preferences/grouped/" + term + ".json";
+		if (std::filesystem::exists(project.paths().resolveString(grouped))) files[File::GroupedPreferenceEvidence] = grouped;
+	}
 	if (term == "2022vic" || term == "2026vic")
 		files[File::SoftPairingEvidence] = "analysis/Preferences/pairing/" + term + ".json";
 	if (project.parties().separateNationalsIndex() != PartyCollection::InvalidIndex) {

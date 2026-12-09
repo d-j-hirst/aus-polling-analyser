@@ -228,6 +228,10 @@ std::string LiveSimulationJob::automaticInputRevision(Simulation const& simulati
         support[key] = cached.second;
     };
     fingerprintFile(TurnoutModelIO::priorPath(context->paths().root(),term));
+    if (term.ends_with("vic") && automationSettings.at("kind") == "live") {
+        auto path = LiveResultsInput::vecDistributionPath(context->paths().root(),term);
+        if (std::filesystem::exists(path)) fingerprintFile(path);
+    }
     if (term == "2026vic") fingerprintFile(TurnoutModelIO::priorPath(context->paths().root(),term).parent_path()/"evc-centres.json");
     if (term == "2026vic") fingerprintFile(LiveNarracanPrimaries::historyPath(context->paths().root()));
     if (auto path = LiveFederalDeclarations::inputPath(context->paths().root(), term))

@@ -139,8 +139,11 @@ private:
 		std::optional<int> secondaryIndependent = {}, bool observedThreeCandidateCount = false) const;
 	bool splitRankingIndependent(std::string const& seatName, int secondary, std::map<int,double>& shares,
 		bool poolIndependents) const;
+	TcpPair continueWithoutRankedPreferences(int seatIndex, PublishedPiles::District const& distribution,
+		std::optional<PublishedPiles::Target> target);
 	void countSeatPreferences(int seatIndex, double mergedIndependent, std::optional<int>& secondaryIndependent,
-		LiveData::FpIntegrationInformation const* information);
+		LiveData::FpIntegrationInformation const* information,
+		PublishedPiles::District const* distribution, std::optional<PublishedPiles::Target> target);
 	std::optional<TcpPair> integrateRankingFinalPair(int seatIndex, bool livePrincipalProxy,
 		std::optional<int> secondaryIndependent);
 	void compareFinalPair(int seatIndex, TcpPair const& beforeLive, TcpPair const& afterLive,
@@ -227,6 +230,8 @@ private:
 	LiveStatewidePreferences::DistrictClassicTotals liveClassicSources;
 	std::vector<SimulationRun::ClassicTppSummary> classicTppContributions;
 	std::vector<PreferenceModel::Comparison> preferenceComparisons;
+	std::map<int,std::vector<PublishedPiles::RoundProjection>> distributionProjections;
+	std::vector<PublishedPiles::RoundProjection>* reportDistributionRounds(int seatIndex);
 	std::optional<PreferenceModel::Model::ElectionDraw> preferenceElection;
 	std::string preferenceDrawIssue;
 	double iterationOverallTpp = 0.0;

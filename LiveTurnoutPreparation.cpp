@@ -158,6 +158,7 @@ TurnoutCompositionInputs collectTurnoutComposition(std::vector<LiveV2::Seat> con
     for (std::size_t s = 0; s < seats.size(); ++s) {
         auto const& seat = seats[s]; auto& input = seatInputs[s]; input.name = seat.name;
         input.finalised = seat.finalResult.has_value();
+        input.officialFp = seat.distributionInProgress.has_value();
         input.projectedFp = seat.node.fpVotesProjected; input.projectedTpp = seat.node.tppVotesProjected; input.projectedTcp = seat.node.tcpVotesProjected;
         input.fpConfidence = seat.node.fpConfidence; input.tppConfidence = seat.node.tppConfidence; input.tcpConfidence = seat.node.tcpConfidence;
         auto mapParty = [&](int p) { return p == seat.liveIndependentPartyIndex ? independentPartyIndex : p; };
@@ -193,7 +194,8 @@ TurnoutCompositionInputs collectTurnoutComposition(std::vector<LiveV2::Seat> con
             input.fp = seat.finalResult->fp; input.tcp = seat.finalResult->tcp;
             if (!seat.finalResult->tpp.empty()) input.tpp = seat.finalResult->tpp;
         }
-        if (!input.finalised && std::abs(total(input.projectedFp) - expected) > std::max(.001, expected * 1e-6))
+        if (seat.distributionInProgress) input.fp = seat.distributionInProgress->fp;
+        if (!input.officialFp && !input.finalised && std::abs(total(input.projectedFp) - expected) > std::max(.001, expected * 1e-6))
             throw std::runtime_error("Turnout FP account does not reconcile in " + seat.name);
         inputs.projections.push_back({{"seat",seat.name},{"finalised",input.finalised},{"counted_fp",seat.node.totalFpVotesCurrent()},
             {"model_mean_fp",expected},{"projected_fp",total(input.projectedFp)},{"projected_tcp",total(input.projectedTcp)},
@@ -377,17 +379,22 @@ void LiveV2::Election::prepareFinalResults(Results2::Election const& previousEle
     for (auto& seat : seats) {
         auto raw = std::find_if(currentElection.seats.begin(),currentElection.seats.end(),
             [&](auto const& row) { return row.second.name == seat.name; });
-        if (raw == currentElection.seats.end() || !raw->second.finalResult) continue;
-        auto const& source = *raw->second.finalResult;
-        // A certified finalist always has priority for the emerging slot.
-        // Otherwise keep the single qualifying minor party visible at its
-        // actual final FP even where it was excluded before the final pair.
+        if (raw == currentElection.seats.end()) continue;
+        auto const& official = raw->second.finalResult ? raw->second.finalResult : raw->second.distributionInProgress;
+        if (!official) continue;
+        auto const& source = *official;
+        auto finalist = [&](int candidate) {
+            return source.tcp.contains(candidate) || (source.finalists &&
+                (candidate == (*source.finalists)[0] || candidate == (*source.finalists)[1]));
+        };
+        // The original preference source is determined by the opening FP.
+        // Announcing a finalist changes what is known about exclusions but
+        // should not change how that candidate's original papers are ranked.
         std::optional<int> emergingParty;
         double const formal = total(source.fp);
         for (auto [candidate,votes] : source.fp) {
             int const party = mapPartyId(candidate,false,previousElection,currentElection);
             if (party < project.parties().count() || party >= IndependentPartyIdOffset) continue;
-            if (source.tcp.contains(candidate)) { emergingParty = candidate; break; }
             if (formal > 0 && 100.*votes >= EmergingPartyThresholdPercent*formal &&
                 (!emergingParty || votes > source.fp.at(*emergingParty))) emergingParty = candidate;
         }
@@ -396,18 +403,62 @@ void LiveV2::Election::prepareFinalResults(Results2::Election const& previousEle
             if (party == seat.liveIndependentPartyIndex) return run.indPartyIndex;
             if (party >= 0 && party < project.parties().count()) return party;
             if (candidate == emergingParty) return EmergingPartyIndex;
-            if (!source.tcp.contains(candidate)) return OthersIndex;
-            return party >= IndependentPartyIdOffset ? EmergingIndIndex : EmergingPartyIndex;
+            return OthersIndex;
         };
         LiveData::FinalSeatResult final;
         final.basis = source.basis;
-        for (auto const& [c,v] : source.fp) final.fp[mapCandidate(c)] += v;
-        for (auto const& [c,v] : source.tcp) final.tcp[mapCandidate(c)] += v;
+        auto distribution = std::make_shared<PublishedPiles::District>();
+        distribution->namedDonorFeed = seat.groupedPreferenceDonor;
+        distribution->distributionStarted = source.distributionStarted || source.nextExcluded.has_value();
+        std::map<int,int> positions, reportKeys;
+        for (auto [id,votes] : source.fp) {
+            int const group = mapCandidate(id);
+            int feed = mapPartyId(id,false,previousElection,currentElection);
+            bool independent = feed >= IndependentPartyIdOffset;
+            if (feed == seat.liveIndependentPartyIndex) feed = run.indPartyIndex;
+            int const party = group == OthersIndex ? (independent ? EmergingIndIndex : EmergingPartyIndex) : group;
+            positions[id]=int(distribution->candidates.size());
+            auto const& person = currentElection.candidates.at(id);
+            auto affiliation = currentElection.parties.find(person.party);
+            std::string badge = independent ? "IND" : affiliation != currentElection.parties.end()
+                ? affiliation->second.shortCode : "";
+            distribution->candidates.push_back({id,group,feed,party,party,votes,person.name,badge});
+            // A known finalist can still occupy their usual emerging FP slot
+            // in the aggregate report. The ballot and TCP retain the person.
+            final.fp[finalist(id) ? party : group] += votes;
+        }
+        PublishedPiles::identifyFinalists(distribution->candidates);
+        for (auto const& c : distribution->candidates) {
+            reportKeys[c.id]=c.report;
+            if (source.finalists || !source.tcp.empty())
+                distribution->finalistFpPercent[finalist(c.id)?c.report:c.source]+=100.*c.votes/formal;
+        }
+        for (auto const& stage : source.stages) {
+            auto& holdings=distribution->stages.emplace_back(distribution->candidates.size(),-1);
+            for (auto [candidate,votes] : stage) holdings[positions.at(candidate)]=votes;
+        }
+        if (source.nextExcluded) distribution->nextExcluded=positions.at(*source.nextExcluded);
+        for (auto const& [c,v] : source.tcp) final.tcp[reportKeys.at(c)] = v;
         for (auto const& [coalition,v] : source.tpp) final.tpp[coalition == 1 ? 0 : 1] = v;
-        if (source.winner) final.winner = mapCandidate(*source.winner);
-        if (final.tcp.size() != 2)
+        if (source.winner) final.winner = reportKeys.at(*source.winner);
+        if (source.finalists) {
+            auto [a,b] = *source.finalists;
+            distribution->finalists = std::array{positions.at(a),positions.at(b)};
+            final.finalists = std::array{reportKeys.at(a),reportKeys.at(b)};
+            std::sort(final.finalists->begin(),final.finalists->end());
+            if (source.tcp.empty()) distribution->distributionStarted = true;
+        }
+        final.distribution = std::move(distribution);
+        if (raw->second.finalResult && final.tcp.size() != 2)
             throw std::runtime_error("Final TCP candidates require distinct model identities in " + seat.name);
-        seat.finalResult = std::move(final);
+        // When a Victorian distribution ends in a classic contest it directly
+        // measures TPP as well. Other pairings leave TPP to its separate count.
+        if (source.basis == "vec-distribution" && final.tcp.contains(0)) {
+            for (auto [p,v] : final.tcp) if (p == 1 || (natPartyIndex > 1 && p == natPartyIndex))
+                final.tpp = {{0,final.tcp.at(0)},{1,v}};
+        }
+        if (raw->second.finalResult) seat.finalResult = std::move(final);
+        else seat.distributionInProgress = std::move(final);
         hasFinalResults = true;
         // Keep the input seat/booth counts in their existing live identities.
         // They still supply cohort comparisons and inspectable booth evidence.
@@ -475,8 +526,10 @@ void LiveV2::Election::prepareTurnout(Results2::Election const& currentElection,
     countProgress = currentElection.reportedCountProgress;
     if (countProgress) {
         std::map<std::string,double> finalTotals;
-        for (auto const& [id,raw] : currentElection.seats) if (raw.finalResult)
-            finalTotals[raw.name] = total(raw.finalResult->fp);
+        for (auto const& [id,raw] : currentElection.seats) {
+            auto const& official = raw.finalResult ? raw.finalResult : raw.distributionInProgress;
+            if (official) finalTotals[raw.name] = total(official->fp);
+        }
         for (std::size_t b = 0; b < readBooths().size(); ++b)
             if (!finalTotals.contains(seats.at(readBooths()[b].parentSeatId).name))
                 countProgress->expectedFormalVotes += turnout->fpTarget(b);
@@ -520,7 +573,8 @@ std::optional<LiveData::VoteCountAccount> LiveV2::Election::getSeatVoteCountAcco
     if (kind == LiveData::CountKind::Tpp && n.tppVotesProjected.size() == 2)
         return LiveData::VoteCountAccount{scenarioCountedVotes ? &scenarioCountedVotes->tpp[s] : &turnout->counted(kind, s), &n.tppVotesProjected};
     if (kind == LiveData::CountKind::Tcp && n.tcpVotesProjected.size() == 2)
-        return LiveData::VoteCountAccount{scenarioCountedVotes ? &scenarioCountedVotes->tcp[s] : &turnout->counted(kind, s), &n.tcpVotesProjected};
+        return LiveData::VoteCountAccount{scenarioCountedVotes ? &scenarioCountedVotes->tcp[s] : &turnout->counted(kind, s), &n.tcpVotesProjected,
+            seats[s].tcpAllBoothsStdDev};
     return {};
 }
 
@@ -540,8 +594,20 @@ std::optional<LiveData::AggregateVoteTotals> LiveV2::Election::getSeatAggregateV
     // accounts also retains any sampled count revisions and OPV exhaustion.
     // Inactive/postponed contests have no current-election vote account.
     if (inactiveContests.contains(seatName)) return LiveData::AggregateVoteTotals{};
-    auto const& n = seats.at(turnout->seatIndex(seatName)).node;
+    auto const& seat = seats.at(turnout->seatIndex(seatName));
+    auto const& n = seat.node;
+    if (seat.distributionInProgress) {
+        double const formal = total(seat.distributionInProgress->fp);
+        return LiveData::AggregateVoteTotals{formal,optionalPreferential ? total(n.tppVotesProjected) : formal};
+    }
     return LiveData::AggregateVoteTotals{total(n.fpVotesProjected),total(n.tppVotesProjected)};
+}
+
+LiveData::FinalSeatResult const* LiveV2::Election::getOfficialPrimaries(std::string const& seatName) const {
+    if (!hasFinalResults || inactiveContests.contains(seatName)) return nullptr;
+    auto const& seat = seats.at(turnout->seatIndex(seatName));
+    auto const& official = seat.finalResult ? seat.finalResult : seat.distributionInProgress;
+    return official ? &*official : nullptr;
 }
 
 void LiveV2::Election::refreshTurnoutFpProgress() {

@@ -4,7 +4,7 @@
   "folder": ".",
   "description": "Monitored Python analysis code.",
   "created_at_utc": "2026-07-24T00:41:17Z",
-  "updated_at_utc": "2026-11-30T11:07:39Z",
+  "updated_at_utc": "2026-12-07T14:21:29Z",
   "categories": {
     "election_store_script": {
       "description": "Election-result export orchestration and serialization.",
@@ -4337,9 +4337,9 @@
       "semantic_revision": 2,
       "files": {
         "lib/regional_models/region_model_common.py": {
-          "sha256": "93b887404682f764817db3a1779197f25b90e95d5d9ab0853b2fe9bc93a170e8",
-          "size_bytes": 13199,
-          "recorded_mtime_utc": "2026-10-01T03:39:14.580930Z"
+          "sha256": "d73e114df84d0780b58960564e0ce1f81bbbca2c188e59bb0ee4b7a560df4409",
+          "size_bytes": 13237,
+          "recorded_mtime_utc": "2026-12-07T14:19:22.893667Z"
         },
         "lib/regional_models/region_model_mappings.py": {
           "sha256": "5243594b1010b73a7ce77547ed17258e238e1b4873528e3d20c1c8876b8ef909",
@@ -4558,6 +4558,25 @@
           "files": [
             "region_model.py",
             "scripts/pipeline/region_model.py"
+          ],
+          "scope": {
+            "all": true,
+            "elections": [],
+            "parties": [],
+            "stages": []
+          }
+        },
+        {
+          "id": "20261207T142129Z-correction-region-model-script-09afc7ba",
+          "recorded_at_utc": "2026-12-07T14:21:29Z",
+          "change_type": "correction",
+          "magnitude": "negligible",
+          "affects_outputs": false,
+          "semantic_revision": 2,
+          "provenance_revision": 3,
+          "summary": "Clarify the regional poll start and end date validation message.",
+          "files": [
+            "lib/regional_models/region_model_common.py"
           ],
           "scope": {
             "all": true,

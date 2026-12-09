@@ -142,6 +142,18 @@ class AutomationTests(unittest.TestCase):
             self.assertEqual(worker.victorian_adjustment_time(later, {'shared_victorian_three_counts': False}), timestamp)
         self.assertIsNone(worker.victorian_adjustment_time(dict(later, run_id='other-run'), {}))
 
+        # The older three-candidate method can be active long before a named
+        # Socialist Alliance source appears. Date each change independently.
+        key = 'broadmeadowsSocialistAlliance'
+        self.assertIsNone(worker.victorian_adjustment_time(later, {}, key))
+        latest = archive(4, (True, True))
+        latest.update(revises_forecast_id=later['forecast_id'], completed_at='2026-12-09T11:15:00')
+        atomic(self.root/'f00000004.analysis.json.gz', {'seats': [
+            {'name': 'Broadmeadows', 'grouped_preference_donor': 'Sue Bolton'}]})
+        self.assertEqual(worker.victorian_adjustment_time(latest, {}, key), '2026-12-09T11:15:00+00:00')
+        self.assertFalse(comparisons.broadmeadows_socialist_alliance({'seats': [
+            {'name': 'Pascoe Vale', 'grouped_preference_donor': 'Sue Bolton'}]}))
+
     def test_widespread_fp_revisions_exclude_fresh_and_declaration_counts(self):
         from live_pipeline.rule_evidence import ordinary_revisions
         def event(old, new, category='Ordinary'):

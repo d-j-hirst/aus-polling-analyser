@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory, Position=0)]
-    [ValidateSet('prepare', 'refresh-turnout', 'list', 'check-election', 'publish-election', 'rehearsal', 'election')]
+    [ValidateSet('prepare', 'refresh-turnout', 'list', 'check-election', 'publish-election', 'distributions', 'stop-distributions', 'rehearsal', 'election')]
     [string]$Mode,
     [switch]$Watch,
     [ValidateSet('rehearsal','election')]
@@ -11,9 +11,16 @@ param(
 # the signed URL only to the downloader process, never as a command argument.
 $ErrorActionPreference = 'Stop'
 if ($PrepareFor -and $Mode -ne 'prepare') { throw '-PrepareFor applies to prepare only.' }
-if ($Watch -and $Mode -notin 'rehearsal','election') { throw '-Watch applies to a feed collector only.' }
+if ($Watch -and $Mode -notin 'rehearsal','election','distributions') { throw '-Watch applies to a collector only.' }
 $root = Split-Path $PSScriptRoot -Parent
 $python = Join-Path $root 'analysis/.venv-win/Scripts/python.exe'
+if ($Mode -in 'distributions','stop-distributions') {
+    $collectorArgs = @('-B', (Join-Path $PSScriptRoot 'vec_distributions.py'), '--year', '2026')
+    if ($Watch) { $collectorArgs += '--watch' }
+    if ($Mode -eq 'stop-distributions') { $collectorArgs += '--stop' }
+    & $python @collectorArgs
+    exit $LASTEXITCODE
+}
 if ($Mode -eq 'refresh-turnout') {
     # Uses only the public VEC website and the already prepared local inputs.
     Push-Location (Join-Path $root 'analysis')

@@ -322,7 +322,9 @@ class ElectionData:
     if invalid_periods.any():
       row_number = int(invalid_periods[invalid_periods].index[0]) + 2
       raise ConfigError(
-        '{} row {} ends before it starts.'.format(input_path, row_number)
+        'The start date is after the end date in {} row {}.'.format(
+          input_path, row_number
+        )
       )
     self.base_df['MidDate'] = self.base_df['StartDate'] + (
       self.base_df['EndDate'] - self.base_df['StartDate']

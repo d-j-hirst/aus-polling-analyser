@@ -158,17 +158,63 @@ struct TcpShareInformation {
 struct VoteCountAccount {
 	std::map<int, double> const* counted = nullptr;
 	std::map<int, double> const* projected = nullptr;
+	std::optional<double> tcpSpread{}; // district TCP spread in transformed percentage points
 };
+
+// Match the actual counted pair to two people. A projected matchup alone,
+// or a party account shared by two candidates, cannot identify this evidence.
+inline std::optional<PublishedPiles::Target> distributionTarget(PublishedPiles::District const& district,
+	std::optional<VoteCountAccount> const& account) {
+	if (!account || !account->projected || !account->counted || account->projected->size()!=2) return {};
+	auto const& projected=*account->projected;
+	auto first=projected.begin(), second=std::next(first);
+	double total=first->second+second->second, counted=0.;
+	for (auto [party,votes] : *account->counted) {
+		if (votes>0. && !projected.contains(party)) return {};
+		counted+=votes;
+	}
+	if (counted<=0. || total<=0.) return {};
+	std::array<int,2> indices{-1,-1};
+	double formal=0.;
+	for (int i=0; i<int(district.candidates.size()); ++i) {
+		formal+=district.candidates[i].votes;
+		int party=district.candidates[i].feed;
+		if (!projected.contains(party)) continue;
+		auto& index=indices[party==first->first?0:1];
+		if (index>=0) return {};
+		index=i;
+	}
+	if (indices[0]<0 || indices[1]<0 || formal<=0.) return {};
+	double countedFirst=account->counted->contains(first->first)?account->counted->at(first->first):0.;
+	// The distribution fixes the denominator even when turnout for the
+	// indicative count is still estimated. Preserve measured ballots and
+	// apply the projected mix only to the official remainder. If a recheck
+	// has already overtaken the official total, use the measured split as
+	// soft evidence on the smaller account.
+	double uncountedShare=total>counted+1e-8 ?
+		std::clamp((first->second-countedFirst)/(total-counted),0.,1.) : countedFirst/counted;
+	double remaining=std::clamp(1.-counted/formal,0.,1.);
+	double share=std::lerp(countedFirst/counted,uncountedShare,remaining);
+	// The draw already varies the local TCP. Its prepared spread sets how
+	// closely to follow it. The extra sampling allowance prevents a handful
+	// of actual votes from fixing an otherwise speculative district estimate.
+	// Without a prepared spread, allow four percentage points at an even
+	// split when the district is uncounted, fading as actual votes replace it.
+	double spread=account->tcpSpread.value_or(4.*remaining)*share*(1.-share)/25.;
+	return PublishedPiles::Target{indices[0],indices[1],share,std::hypot(spread,.5*remaining/std::sqrt(counted))};
+}
 enum class CountKind { Fp, Tpp, Tcp };
 
 // Authoritative final district counts, with the same party identities as the
-// provider's finite account. FP/TCP are final together; TPP can be absent if no
-// Labor/Coalition scrutiny was published. These votes cannot be resampled,
-// shrunk towards a prior, or replaced by a different modelled finalist pair.
+// provider's finite account. FP can be final before the last two are known,
+// and their names can be known before their totals. Empty TCP or TPP means
+// that scrutiny is still modelled. Published counts themselves are fixed.
 struct FinalSeatResult {
 	std::map<int, double> fp, tcp, tpp;
 	std::string basis;
 	std::optional<int> winner;
+	std::optional<std::array<int, 2>> finalists;
+	std::shared_ptr<PublishedPiles::District const> distribution{};
 };
 
 // Final seat sizes used ONLY when aggregating already-calculated live shares.
@@ -236,6 +282,7 @@ struct FpIntegrationInformation {
 	bool namedIndependentMatches = true;
 	// A confirmed change of candidate disables the incumbent's direct flows.
 	bool namedIncumbentMatches = true;
+	std::optional<int> groupedPreferenceDonor;
 };
 
 // Diagnostic values used by the live summary export. They remain DTOs rather
@@ -384,6 +431,8 @@ public:
 	virtual std::optional<VoteCountAccount> getSeatVoteCountAccount(
 		std::string const&, CountKind) const { return {}; }
 	virtual FinalSeatResult const* getFinalSeatResult(std::string const&) const { return nullptr; }
+	// The FP table can be official while the preference distribution continues.
+	virtual FinalSeatResult const* getOfficialPrimaries(std::string const& seat) const { return getFinalSeatResult(seat); }
 	// LiveAggregation uses these final-size estimates to weight seat vote shares
 	// in election/region summaries. Automatic live analysis supplies every seat,
 	// including zeros for explicitly inactive contests. Implementations without
