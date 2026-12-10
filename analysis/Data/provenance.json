@@ -4,7 +4,7 @@
   "folder": ".",
   "description": "Authored polling, election, modelling and seat-analysis inputs.",
   "created_at_utc": "2026-07-23T23:19:50Z",
-  "updated_at_utc": "2026-12-08T09:20:52Z",
+  "updated_at_utc": "2026-12-09T23:39:21Z",
   "categories": {
     "election_catalogue": {
       "description": "Known elections and their polling periods.",
@@ -88,7 +88,7 @@
         "poll-data-*.csv"
       ],
       "exclude_patterns": [],
-      "semantic_revision": 119,
+      "semantic_revision": 120,
       "files": {
         "poll-data-fed.csv": {
           "sha256": "69542aefa4df2008c469e81d061792be0e147f119aec9ebcf49debda6d67399a",
@@ -96,9 +96,9 @@
           "recorded_mtime_utc": "2026-12-07T13:30:22.406066Z"
         },
         "poll-data-nsw.csv": {
-          "sha256": "aab79c1615f21ca667b4d9ae73b5ba572ae36a2187bf25b2b4031176a29673ec",
-          "size_bytes": 27433,
-          "recorded_mtime_utc": "2026-12-07T00:33:08.403130Z"
+          "sha256": "60f1c26d0dfd2854af72625b92aabecc0d97c15ecc1ef30be0303cdedae76435",
+          "size_bytes": 27503,
+          "recorded_mtime_utc": "2026-12-09T23:32:19.949737Z"
         },
         "poll-data-qld.csv": {
           "sha256": "1bc0859a328dee9c2969ebecfb27b4af22349a707229f966bcaee97712f70c65",
@@ -2851,9 +2851,30 @@
             "parties": [],
             "stages": []
           }
+        },
+        {
+          "id": "20261209T233921Z-new_polling-raw-poll-data-4938a0eb",
+          "recorded_at_utc": "2026-12-09T23:39:21Z",
+          "change_type": "new_polling",
+          "magnitude": "data-modifying",
+          "affects_outputs": true,
+          "semantic_revision": 120,
+          "provenance_revision": 120,
+          "summary": "ResolvePM poll",
+          "files": [
+            "poll-data-nsw.csv"
+          ],
+          "scope": {
+            "all": false,
+            "elections": [
+              "2027nsw"
+            ],
+            "parties": [],
+            "stages": []
+          }
         }
       ],
-      "provenance_revision": 119
+      "provenance_revision": 120
     },
     "poll_model_configuration": {
       "description": "Party coverage, discontinuities and sampling settings used by fp_model.py.",

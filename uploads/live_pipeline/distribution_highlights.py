@@ -4,7 +4,9 @@ The observed tallies belong to people on the ballot. The model's pairing
 frequencies are percentages of all simulations. A conditional win percentage
 uses only draws where those two people reached the final count.
 """
-from . import commentary_format as display, pairing_commentary
+from collections import defaultdict
+
+from . import commentary_format as display, count_context, pairing_commentary
 
 
 def accounts(analysis):
@@ -156,7 +158,7 @@ def pairing_points(seat, before, after, token, confirmed, possible, comparable):
 def pp_difference(change):
     value = display.decimal(abs(change))
     if value == '0.0':
-        return 'in line with the earlier estimate'
+        return 'within **0.05 pp** of the earlier estimate'
     return f'**{value} pp {"above" if change > 0 else "below"}** the earlier estimate'
 
 
@@ -206,6 +208,9 @@ def key_transfer(stages, forecasts, person, contenders):
         if crossings:
             c, d = max(crossings, key=lambda pair: gains[pair[0]]-gains[pair[1]])
             overtake = c, d
+        # Once only the finalists remain, the result line gives their margin.
+        # Keep the transfer split but reserve the extra gap for earlier rounds.
+        if overtake and len(current) > 2:
             gap = current[c]-current[d]
             share = 100*gap/sum(current.values())
             point = f'With {field_size(len(current))} candidates left, {person(c)} led {person(d)} by **{gap:,} votes ({share:.1f} pp)**'
@@ -235,9 +240,32 @@ def stages_in_period(stages, prior, last, tcp, first_majority):
     return stages
 
 
-def final_result(seat, before, old_pairs, new, previous_tcp, person, report, comparable, points):
-    """Give the actual margin and compare only against the earlier forecast
-    for these same two people. A final tie may still await an official winner."""
+def confirms_previous_count(before, seat, booths, tcp, report, winner, runner):
+    """Distinguish confirmation of an almost complete indicative count from a
+    forecast that happened to be accurate. Compare the same two people at the
+    start of this reporting period, using only counted ballots."""
+    published = before.get('published_district_tcp', {}).get(seat)
+    if published is not None:
+        # A published district total takes precedence over retained booth
+        # figures after the commission withdraws or realigns a count.
+        counts = published['candidates']
+        first, second = winner, runner
+    else:
+        counts = count_context.counted_tcp_totals(booths)
+        first, second = report[winner], report[runner]
+    if not counts or counts.keys() != {first, second} or counts[first] <= counts[second]:
+        return False
+    counted, final = sum(counts.values()), sum(tcp.values())
+    # Require ballot totals within 1% (allowing small rechecks in either
+    # direction), the same winner, and a change in their share that rounds
+    # to zero at the precision used elsewhere in Highlights.
+    return (abs(counted-final) <= .01*final and tcp[winner] > tcp[runner]
+            and display.decimal(abs(100*tcp[winner]/final - 100*counts[first]/counted)) == '0.0')
+
+
+def final_result(seat, before, old_pairs, new, previous_tcp, person, report, comparable, points, previous_booths):
+    """Give the actual margin and compare with the indicative count and
+    earlier forecast for these same finalists. A tie may await an official winner."""
     tcp = new['tcp']
     winner, runner = sorted(tcp, key=lambda c: (-tcp[c], c != str(new.get('winner')), c))
     gap = tcp[winner]-tcp[runner]
@@ -255,18 +283,20 @@ def final_result(seat, before, old_pairs, new, previous_tcp, person, report, com
         key = tuple(sorted((a, b)))
         if key in old_pairs:
             context.append(f'The earlier forecast gave this pairing a **{old_pairs[key]:.1f}%** chance.')
-        for left,right in ((a,b),(b,a)):
-            bands = earlier.get('tcp_percentiles', {}).get(left+'/'+right) or {}
-            if bands.get('50') is not None:
-                median = bands['50'] if left == a else 100-bands['50']
-                context.append(f'The final share for {person(winner)} was '+pp_difference(share-median)+' for this pairing.')
-                break
+        matches_count = not previous_tcp and confirms_previous_count(
+            before, seat, previous_booths, tcp, report, winner, runner)
+        benchmarks = ['in line with the previous TCP count'] if matches_count else []
+        median = count_context.district_tcp_median(earlier, a, b)
+        if median is not None and (not matches_count or display.decimal(abs(share-median)) != '0.0'):
+            benchmarks.append(pp_difference(share-median)+' for this pairing')
+        if benchmarks:
+            context.append(f'The final share for {person(winner)} was '+', and '.join(benchmarks)+'.')
     if context:
         points.insert(0, ' '.join(context))
     return head, points
 
 
-def district_story(seat, before, after, old, new, forecasts):
+def district_story(seat, before, after, old, new, forecasts, previous_booths=()):
     """Compare only the facts first incorporated within these two endpoints.
     Stop at the first absolute majority, including one on FP. A final TCP or
     an official revision can still settle a new fact after that point."""
@@ -288,10 +318,17 @@ def district_story(seat, before, after, old, new, forecasts):
         info = current.get('candidates', {}).get(p) or before['seats'][seat].get('candidates', {}).get(p, {})
         row = roster.get(by_report.get(p), {})
         badge = (info.get('party') if int(p) >= 0 else None) or row.get('party') or info.get('party') or after['parties'].get(p, '')
-        label = row.get('name') or info.get('name') or badge or 'an unnamed candidate'
-        if ',' in label:
-            last, first = label.split(',', 1)
-            label = first.strip()+' '+last.strip().title()
+        # A party candidate keeps the report's display name. Independents
+        # use the person identified on the ballot, including a second
+        # independent occupying a separate slot in this district.
+        ballot = row.get('name')
+        label = info.get('name')
+        if ballot and (not label or badge == 'IND' or row.get('party') == 'IND'):
+            label = ballot
+            if ',' in ballot:
+                last, first = ballot.split(',', 1)
+                label = first.strip()+' '+last.strip().title()
+        label = label or badge or 'an unnamed candidate'
         entities[key] = dict(kind='candidate', seat=seat, party_id=p, label=label, party=badge)
         return key
 
@@ -307,7 +344,7 @@ def district_story(seat, before, after, old, new, forecasts):
         if int(p) < 0 or before['parties'].get(p) != after['parties'].get(p):
             return False
         old_name = before['seats'][seat].get('candidates', {}).get(p, {}).get('name')
-        new_name = roster.get(by_report.get(p), {}).get('name') or current.get('candidates', {}).get(p, {}).get('name')
+        new_name = current.get('candidates', {}).get(p, {}).get('name') or roster.get(by_report.get(p), {}).get('name')
         return not old_name or not new_name or sorted(old_name.lower().replace(',', '').split()) == sorted(new_name.lower().replace(',', '').split())
 
     def story(head, points=()):
@@ -342,7 +379,7 @@ def district_story(seat, before, after, old, new, forecasts):
     points, transfer = key_transfer(stages, forecasts, person, contenders)
     if tcp:
         head, points = final_result(seat, before, old_pairs, new, previous_tcp, person, report,
-                                    comparable, [] if earlier_majority else points)
+                                    comparable, [] if earlier_majority else points, previous_booths)
         return story(head, points)
     if secured:
         share = 100*first_majority[secured]/sum(first_majority.values())
@@ -414,9 +451,13 @@ def changes(before, after, old_evidence, new_evidence):
     old, new = (ev.get('official_distributions', {}) for ev in (old_evidence, new_evidence))
     expected = old_evidence.get('distribution_projections', {})
     results = {}
+    previous_booths = defaultdict(list)
+    for booth in old_evidence.get('booths', {}).values():
+        previous_booths[booth['seat_name']].append(booth)
     for seat in sorted(old.keys() | new.keys()):
         if seat in before['seats'] and seat in after['seats']:
-            item = district_story(seat, before, after, old.get(seat, {}), new.get(seat, {}), expected.get(seat, ()))
+            item = district_story(seat, before, after, old.get(seat, {}), new.get(seat, {}),
+                                  expected.get(seat, ()), previous_booths[seat])
             if item:
                 results[seat] = item
     return results

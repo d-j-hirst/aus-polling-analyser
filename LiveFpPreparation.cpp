@@ -381,7 +381,7 @@ void LiveV2::Election::prepareBorrowedCategorySpreads() {
         generateSharedFpVariability();
         for (size_t s=0;s<seats.size();++s) {
             auto const& mean=turnout->mean(kind,s);
-            if (seats[s].finalResult || !mean.contains(party) || counted[s][Day].formal<500) continue;
+            if (seats[s].finalResult || seats[s].distributionInProgress || !mean.contains(party) || counted[s][Day].formal<500) continue;
             auto const& fixed=turnout->counted(kind,s);
             auto varied=turnout->vary(kind,s,mean,drawSeatFpChanges(int(s)));
             double pool=0.;
@@ -566,6 +566,22 @@ std::vector<LiveData::FpDistributionMoments> LiveV2::Election::measureFpCountMom
         variabilitySampleIndex = sample;
         generateSharedFpVariability();
         for (std::size_t s = 0; s < seats.size(); ++s) {
+            // Both a completed district and an ongoing distribution supply
+            // exact opening primaries. One observation represents a fixed
+            // share with zero spread, including for grouped minor candidates.
+            auto const& official = seats[s].finalResult ? seats[s].finalResult : seats[s].distributionInProgress;
+            if (official) {
+                if (sample == 0) {
+                    double formal = 0;
+                    for (auto const& entry : official->fp) formal += entry.second;
+                    if (formal > 0) {
+                        std::map<int,double> shares;
+                        for (auto [party,votes] : official->fp) shares[party] = 100.0 * votes / formal;
+                        accumulators[s].add(shares);
+                    }
+                }
+                continue;
+            }
             auto const& mean = turnout->mean(LiveData::CountKind::Fp,s);
             double expected = 0;
             for (auto const& [id,n] : mean) expected += n;

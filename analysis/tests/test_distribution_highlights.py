@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'uploads'))
-from live_pipeline import activity, distribution_highlights as highlights
+from live_pipeline import activity, comparisons, distribution_highlights as highlights
 from live_pipeline.storage import atomic, read
 from live_pipeline.worker import Processor
 from tests.test_live_automation import config, numerical, put
@@ -34,6 +34,26 @@ class DistributionHighlightsTests(unittest.TestCase):
 
     def story(self, old, new, forecasts=()):
         return highlights.district_story('Example', self.previous, self.current, old, new, forecasts)
+
+    def test_names_for_party_candidates_and_independents(self):
+        record = numerical('f00000002','2026-03-22T14:00:00')
+        record['report']['seatCandidateNames'][0].append([1,'Preferred Name'])
+        summary = comparisons.summary(record)
+        seat = record['report']['seatNames'][0]
+        self.assertNotIn('1',summary['seats'][seat]['win_percent'])
+        self.assertEqual(summary['seats'][seat]['candidates']['1']['name'], 'Preferred Name')
+
+        after = deepcopy(self.current)
+        after['seats']['Example']['candidates'] = {
+            '0':dict(name='Liz McKay',party='ALP'), '3':dict(name='Earlier independent',party='IND')}
+        result = account([self.four])
+        result['roster'][0]['name'] = 'MCKAY, Elizabeth Anne'
+        result['roster'][3]['name'] = 'SOUTH, Danielle'
+        story = highlights.district_story('Example', self.previous, after, account(), result, [])
+        names = story['entities']
+        self.assertEqual(names['{candidate:Example:0}']['label'], 'Liz McKay')
+        self.assertEqual(names['{candidate:Example:3}']['label'], 'Danielle South')
+        self.assertEqual(names['{candidate:Example:1}']['label'], 'B West')
 
     def test_pair_priority_uses_both_ends_and_strict_cutoffs(self):
         old = {('0','1'):82, ('0','2'):5, ('0','3'):1, ('1','2'):6, ('1','3'):6}
@@ -113,6 +133,43 @@ class DistributionHighlightsTests(unittest.TestCase):
         busy = highlights.add_to_edition({},bulk)
         self.assertEqual(len(busy['text']['developments']),12)
         self.assertEqual(busy['text']['summary'].count('{seat:'),10)
+
+    def test_final_overtake_keeps_transfer_and_reports_margin_once(self):
+        three = {'10':39, '11':20, '12':41}
+        final = account([three], tcp={'10':54, '12':46}, winner=10)
+        for median, comparison in [(54.013, 'within **0.05 pp**'), (54.06, '**0.1 pp below**')]:
+            before = deepcopy(self.previous)
+            before['seats']['Example']['tcp_percentiles']['0/2']['50'] = median
+            story = highlights.district_story('Example', before, self.current, account([three]), final, [])
+            self.assertIn('**8 votes**', story['headline'])
+            points = ' '.join(story['points'])
+            self.assertIn('**20 votes** were distributed', points)
+            self.assertIn(comparison, points)
+            self.assertNotIn('candidates left', points)
+
+    def test_previous_tcp_count_requires_same_finalists_coverage_and_share(self):
+        before = forecast({'0/2':100})
+        before['seats']['Example']['tcp_percentiles']['0/2']['50'] = 55.8371
+        final = {'Example':account(tcp={'10':28051, '12':22198}, winner=10)}
+        def report(count, reference=before):
+            earlier = {'booths':{'unit':{'seat_name':'Example','tcp_votes_current':count}}}
+            # The more recent booth count cannot stand in for the window's
+            # reference. Its only new information here is the official TCP.
+            later = {'official_distributions':final, 'booths':{'unit':{'seat_name':'Example',
+                     'tcp_votes_current':{'0':28051,'2':22198}}}}
+            story = highlights.changes(reference,self.current,earlier,later)['Example']
+            return ' '.join(story['points'])
+        count = {'0':28074, '2':22175}
+        line = report(count)
+        self.assertIn('in line with the previous TCP count.', line)
+        self.assertNotIn('earlier estimate', line)
+        for unsuitable in ({}, {'0':28074,'1':22175}, {'0':2807,'2':2217}, {'0':28100,'2':22149}):
+            self.assertNotIn('in line with the previous TCP count', report(unsuitable))
+        revised = deepcopy(before)
+        revised['seats']['Example']['tcp_percentiles']['0/2']['50'] = 56
+        self.assertIn('**0.2 pp below** the earlier estimate', report(count,revised))
+        revised['published_district_tcp'] = {'Example':{'candidates':{'10':0,'12':0}}}
+        self.assertNotIn('in line with the previous TCP count', report(count,revised))
 
     def test_publisher_with_unchanged_feed_and_a_restart(self):
         # Use the ordinary diagnostic reader, package cache, same-feed revision

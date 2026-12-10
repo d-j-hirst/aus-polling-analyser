@@ -442,7 +442,12 @@ void SimulationCompletion::recordNames()
 				run.seatTcpDistribution[index].end(),[&](auto const& row) {
 					return row.first.first==c.report || row.first.second==c.report;
 				})) continue;
-			candidateNames[c.report]=c.name;
+			// Keep the project's public spelling for party candidates. For an
+			// independent the ballot identifies which person occupies the slot.
+			// The ballot can also supply a name missing from the project.
+			bool const independent = c.party == run.indPartyIndex || c.party == EmergingIndIndex || c.ballotParty == "IND";
+			if (!c.name.empty() && (independent || !candidateNames.contains(c.report) || candidateNames.at(c.report).empty()))
+				candidateNames[c.report] = c.name;
 			if (c.report!=c.party) {
 				sim.latestReport.partyName[c.report]=sim.latestReport.partyName.at(c.party);
 				sim.latestReport.partyAbbr[c.report]=sim.latestReport.partyAbbr.at(c.party);
@@ -537,6 +542,8 @@ void SimulationCompletion::recordSeatTcpVoteStats()
 	sim.latestReport.seatTcpWinPercent.resize(project.seats().count());
 	sim.latestReport.seatHideTcps.resize(project.seats().count(), false);
 	for (int seatIndex = 0; seatIndex < project.seats().count(); ++seatIndex) {
+		auto const* final = run.isLiveAutomatic() && run.liveElection
+			? run.liveElection->getFinalSeatResult(project.seats().viewByIndex(seatIndex).name) : nullptr;
 		if (doLogging()) {
 			logger << project.seats().viewByIndex(seatIndex).name << "\n";
 			logger << " Tcp percent:\n";
@@ -560,6 +567,19 @@ void SimulationCompletion::recordSeatTcpVoteStats()
 			// is a 0-1 proportion.
 			float scenarioPercent = float(total) / float(iterations);
 			sim.latestReport.seatTcpScenarioPercent[seatIndex][parties] = scenarioPercent;
+			if (final) {
+				// The histogram normally estimates the spread within each 0.1 pp
+				// bucket. A published TCP gives the same exact count in every draw.
+				double const first = final->tcp.at(parties.first);
+				double const second = final->tcp.at(parties.second);
+				auto& bands = sim.latestReport.seatTcpProbabilityBand[seatIndex][parties];
+				bands.assign(sim.latestReport.probabilityBands.size(), float(100.0 * first / (first + second)));
+				// All draws have this pair. Count the recorded wins so a tied TCP
+				// can still reflect either an official or a pending tie decision.
+				int const wins = getAt(run.seatPartyWins[seatIndex], parties.first, 0);
+				sim.latestReport.seatTcpWinPercent[seatIndex][parties] = 100.0f * float(wins) / float(total);
+				continue;
+			}
 			sim.latestReport.seatTcpProbabilityBand[seatIndex][parties] =
 				probabilityBandsFromDistribution(
 					distribution,

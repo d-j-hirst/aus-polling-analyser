@@ -5963,14 +5963,15 @@ void LiveV2::Election::generateSharedFpVariability() {
 
 std::map<int,double> LiveV2::Election::drawSeatFpChanges(int seatIndex) const {
     auto const& seat = seats.at(seatIndex);
-    // A final district has no remaining FP composition uncertainty. Its
+    // Once official primaries arrive there is no remaining FP composition
+    // uncertainty, even if the preference distribution is still underway. Its
     // authoritative totals can group minor candidates into Others even though
     // booth-derived variability still names them separately. Main scenarios
     // already skip final seats, but preparation also calls this helper while
     // measuring FP moments: do not draw or validate obsolete booth identities
-    // before the final-count account has a chance to hold its values fixed.
-    // Unfinished districts retain the normal candidate checks and draws below.
-    if (seat.finalResult) return {};
+    // before the official account has a chance to hold its values fixed.
+    // Districts still estimating primaries keep the candidate checks below.
+    if (seat.finalResult || seat.distributionInProgress) return {};
     std::map<int,double> changes;
     auto sensitivity = [&](double votes) {
         if (!std::isfinite(votes) || votes < 0 || (votes > 0 && seat.node.totalVotesPrevious() <= 0))
@@ -6027,8 +6028,9 @@ void Election::generateVariability(int iterationIndex) {
     // Unphased FP draws are integrated by their measured precision at the
     // simulator boundary. Both preparation and scenarios use this same finite
     // outstanding-vote response; there is no second local progress weight.
-    seat.node.fpVotesProjected = turnout->vary(LiveData::CountKind::Fp, seatIndex,
-      seat.node.fpVotesProjected, drawSeatFpChanges(seatIndex));
+    if (!seat.distributionInProgress)
+      seat.node.fpVotesProjected = turnout->vary(LiveData::CountKind::Fp, seatIndex,
+        seat.node.fpVotesProjected, drawSeatFpChanges(seatIndex));
 
     if (seat.tcpAllBoothsStdDev.has_value()) {
       if (seat.node.tcpVotesProjected.size() != 2) {

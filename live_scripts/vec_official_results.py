@@ -13,6 +13,9 @@ from vec_2026_feed import write_complete
 from vec_distribution_reader import read_distribution, UnrecognisedDistribution
 
 
+FORECAST_READER = 'published-piles-4'
+
+
 def forecast_facts(result):
     fp = result['first_preferences']
     stages = []
@@ -104,9 +107,9 @@ def publish_official_results(archive, year, rebuild=False):
     """Derive revisions offline, including pages captured before this reader existed."""
     db = archive.db
     db.execute('CREATE TABLE IF NOT EXISTS forecast_facts (revision INTEGER PRIMARY KEY, facts TEXT)')
-    # The first reader cached just FP and final pairs. Re-read existing raw
-    # pages once, preserving when each intermediate stage was first observed.
-    rebuild = rebuild or archive.setting('forecast_reader', '') != 'published-piles-1'
+    # A reader update can recognise final results on pages already archived.
+    # Re-read those pages once, preserving their original observation times.
+    rebuild = rebuild or archive.setting('forecast_reader', '') != FORECAST_READER
     with db:
         if rebuild:
             db.execute('DELETE FROM forecast_facts')
@@ -124,15 +127,9 @@ def publish_official_results(archive, year, rebuild=False):
                 body = gzip.decompress(archive.raw(row['hash']).read_bytes())
                 try:
                     facts = forecast_facts(read_distribution(body, row['district'], row['mime']))
-                except UnrecognisedDistribution:
-                    # An unfamiliar transfer row still goes to operator review.
-                    # Its failure cannot turn a validated opening FP into a
-                    # provisional count or justify fixing the final pairing.
-                    if b'total first preference votes recorded for each candidate' in body.lower():
-                        try:
-                            facts = forecast_facts(read_distribution(body, row['district'], row['mime'], opening_only=True))
-                        except UnrecognisedDistribution:
-                            pass
+                except UnrecognisedDistribution as issue:
+                    if issue.opening is not None:
+                        facts = forecast_facts(issue.opening)
             db.execute('INSERT INTO forecast_facts VALUES (?,?)', (row['id'], json.dumps(facts, sort_keys=True)))
     path = archive.folder / 'official-district-results.json'
     revision = str(db.execute('SELECT coalesce(max(revision),0) FROM forecast_facts').fetchone()[0])
@@ -186,11 +183,11 @@ def publish_official_results(archive, year, rebuild=False):
             changes.append({'available_at': row['seen'], 'result': current})
     if not history and not path.exists():
         archive.set('forecast_empty', revision)
-        archive.set('forecast_reader', 'published-piles-1')
+        archive.set('forecast_reader', FORECAST_READER)
         return
     data = (json.dumps({'schema': 1, 'election': f'{year}vic', 'districts': history},
                        ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n').encode()
     if not path.exists() or path.read_bytes() != data:
         write_complete(path, data)
     archive.set('forecast_published', revision)
-    archive.set('forecast_reader', 'published-piles-1')
+    archive.set('forecast_reader', FORECAST_READER)

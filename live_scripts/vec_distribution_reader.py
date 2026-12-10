@@ -1,6 +1,6 @@
 """Read one VEC Assembly distribution. The collector archives the source separately.
 
-The 2022 tables alternate transfers from an excluded candidate's whole pile
+The 2022 and 2026 tables alternate transfers from an excluded candidate's whole pile
 with resulting totals for every candidate still standing. Preserve ballot-paper
 names and district totals, including a final published stage with more than two
 candidates. A later website format can supply another reader at this boundary.
@@ -13,6 +13,12 @@ from bs4 import BeautifulSoup
 
 class UnrecognisedDistribution(ValueError):
     """The archived source needs review before its figures can be used."""
+
+    opening = None
+
+
+class EmptyDistribution(UnrecognisedDistribution):
+    """The VEC has created the district distribution page ahead of its table."""
 
 
 def words(element):
@@ -39,7 +45,9 @@ def votes_row(cells, candidates):
     return votes, total
 
 
-TRANSFER = re.compile(r'Transfer of ([\d,]+) ballot papers? of (.+?)\s*\(\d+(?:st|nd|rd|th) excluded candidate\)', re.I)
+OPENING_LABELS = ('total first preference votes recorded for each candidate', 'first preference votes')
+TRANSFER_2022 = re.compile(r'Transfer of ([\d,]+) ballot papers? of (.+?)\s*\(\d+(?:st|nd|rd|th) excluded candidate\)', re.I)
+TRANSFER_2026 = re.compile(r'([\d,]+) ballot papers? transferred from \d+(?:st|nd|rd|th) excluded candidate,\s*(.+)', re.I)
 
 
 def has_inline_distribution(body):
@@ -50,7 +58,7 @@ def has_inline_distribution(body):
                      words(heading), re.I):
             if heading.parent.find('table') and 'indicative full preference distribution for information' not in norm(words(heading.parent)):
                 return True
-    return b'total first preference votes recorded for each candidate' in body.lower()
+    return any(norm(words(cell)) in OPENING_LABELS for cell in soup.select('tr > :first-child'))
 
 
 def district_summary(soup, district):
@@ -95,15 +103,23 @@ def district_summary(soup, district):
     finished = 'we have finished the preference distribution for this district' in norm(words(soup))
     if finished and sum(piles.values()) != formal:
         raise UnrecognisedDistribution('Finished district summary and first preferences have different totals')
+    # Two remaining candidates holding every formal ballot settle the count
+    # even when the overview still carries the generic provisional notice.
+    # This uses the "Votes after distribution" table. The separate indicative
+    # TCP may use a different pairing and never enters this calculation.
+    heading = next((h for h in soup.find_all(['h2', 'h3']) if norm(words(h)) == 'elected member'), None)
+    member = heading.parent.select_one('p b, p strong') if heading else None
+    elected = next((n for n in piles if norm(n) == norm(words(member))), None) if member else None
+    complete_pair = len(piles) == 2 and sum(piles.values()) == formal
+    member_agrees = member is None or (elected is not None and piles[elected] == max(piles.values()))
+    if complete_pair and elected and member_agrees:
+        finished = True
     result = {'district': district, 'formal_votes': formal, 'first_preferences': fp,
             'reported_piles': piles, 'published_as_finished': finished,
-            'final_tcp': piles if len(piles) == 2 and finished else None,
+            'final_tcp': piles if complete_pair and member_agrees else None,
             'reader': 'vec-district-summary-v1'}
-    if result['final_tcp'] and len(set(piles.values())) == 1:
-        heading = next((h for h in soup.find_all(['h2', 'h3']) if norm(words(h)) == 'elected member'), None)
-        member = heading.parent.select_one('p b, p strong') if heading else None
-        if member:
-            result['elected'] = next((n for n in piles if norm(n) == norm(words(member))), None)
+    if result['final_tcp'] and len(set(piles.values())) == 1 and elected:
+        result['elected'] = elected
     return result
 
 
@@ -120,9 +136,16 @@ def read_distribution(body, district, mime='text/html', *, opening_only=False):
     for table in soup.find_all('table'):
         rows = [[words(c) for c in row.find_all(['th', 'td'], recursive=False)]
                 for row in table.find_all('tr')]
-        if len(rows) >= 2 and rows[1] and norm(rows[1][0]) == 'total first preference votes recorded for each candidate':
+        if len(rows) >= 2 and rows[1] and norm(rows[1][0]) in OPENING_LABELS:
+            # In 2026 the candidate link and party label share a column.
+            # Keep the ballot name alone so the feed roster can match it.
+            if norm(rows[1][0]) == 'first preference votes':
+                cells = table.find('tr').find_all(['th', 'td'], recursive=False)
+                rows[0] = [words(cell.find('a') or cell) for cell in cells]
             tables.append(rows)
     if not tables:
+        if 'distribution' in norm(words(heading)) and not (soup.find('main') or soup).find('table'):
+            raise EmptyDistribution('District distribution page has no table yet')
         return district_summary(soup, district)
     if len(tables) != 1:
         raise UnrecognisedDistribution('Expected one VEC distribution table with an opening FP row')
@@ -134,12 +157,20 @@ def read_distribution(body, district, mime='text/html', *, opening_only=False):
     fp, formal = votes_row(opening, candidates)
     if set(fp) != set(candidates) or not formal:
         raise UnrecognisedDistribution('Opening FP count is incomplete')
+    opening_result = {'district': district, 'formal_votes': formal, 'first_preferences': fp,
+                      'reader': 'vec-final-fp-v1', 'final_tcp': None}
     if opening_only:
-        # A later transfer can be illegible or inconsistent even when the
-        # opening account is independently verifiable against the feed roster.
-        return {'district': district, 'formal_votes': formal, 'first_preferences': fp,
-                'reader': 'vec-final-fp-v1', 'final_tcp': None}
+        return opening_result
+    try:
+        return read_rounds(rows, candidates, fp, formal, district)
+    except UnrecognisedDistribution as issue:
+        # The opening account still stands if a later transfer is illegible.
+        # Only the validated FP can be supplied to the forecast in that case.
+        issue.opening = opening_result
+        raise
 
+
+def read_rounds(rows, candidates, fp, formal, district):
     # The source leaves a candidate's column empty after exclusion. A printed
     # zero still identifies a continuing candidate. A transfer belongs to the
     # entire excluded pile, which may contain earlier transfers into that pile.
@@ -150,15 +181,22 @@ def read_distribution(body, district, mime='text/html', *, opening_only=False):
         if not cells or not any(cells):
             continue
         label = cells[0]
-        votes, total = votes_row(cells, candidates)
-        transfer = TRANSFER.fullmatch(label)
+        transfer = TRANSFER_2022.fullmatch(label) or TRANSFER_2026.fullmatch(label)
         if transfer and pending is None:
             excluded = next((name for name in current if norm(name) == norm(transfer[2])), None)
+            # The newer table prints "Excluded" where the older table left
+            # a blank. Accept it only in the named donor's column on this row.
+            if excluded and len(cells) == len(candidates) + 2:
+                column = candidates.index(excluded) + 1
+                if norm(cells[column]) == 'excluded':
+                    cells[column] = ''
+            votes, total = votes_row(cells, candidates)
             if (excluded is None or total != current[excluded] or total != number(transfer[1])
                     or not votes.keys() <= current.keys() - {excluded}):
                 raise UnrecognisedDistribution(f'Transfer inconsistent with excluded pile: {label}')
             pending = {'excluded': excluded, 'transfers': votes, 'transferred': total}
         elif norm(label) in ('progressive total', 'final total') and pending is not None:
+            votes, total = votes_row(cells, candidates)
             expected = {name: count + pending['transfers'].get(name, 0)
                         for name, count in current.items() if name != pending['excluded']}
             if votes != expected or total != formal:

@@ -1,6 +1,7 @@
 """Discover and archive VEC Assembly preference distributions independently of the live feed."""
 
 import argparse
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import gzip
@@ -20,7 +21,7 @@ from vec_2026_feed import ROOT, run_lock, write_complete
 from live_pipeline.storage import RunLockBusy
 from vec_district_notices import DistrictNotices
 from vec_official_results import publish_official_results
-from vec_distribution_reader import has_inline_distribution, read_distribution, UnrecognisedDistribution, words
+from vec_distribution_reader import EmptyDistribution, has_inline_distribution, read_distribution, UnrecognisedDistribution, words
 
 
 SITE = 'https://www.vec.vic.gov.au'
@@ -229,53 +230,83 @@ class Website:
         raise ValueError(f'Too many redirects from {url}')
 
 
-def inspect_publication(site, url, district, role):
+@dataclass
+class DistrictCheck:
+    """What this sweep found across one district's overview, detail page and downloads."""
+    name: str
+    available: bool = False
+    readable: bool = False
+
+    def record_figures(self, result):
+        # An opening row in a distribution is readable even before the first
+        # exclusion. A completed FP recheck on the ordinary overview is a
+        # separate forecast input and says nothing about distribution progress.
+        if 'rounds' in result or 'reported_piles' in result:
+            self.available = self.readable = True
+
+
+def inspect_publication(site, url, check, role):
+    district = check.name
     item, body = site.get(url, district, role)
     if not item:
-        return False
+        return
+    # An explicitly advertised document is available once retrieved. A
+    # guessed URL can return a generic HTTP 200 page, so require a district
+    # distribution heading or recognisable figures before counting a probe.
+    if role == 'distribution':
+        check.available = True
+    html = 'html' in item['mime'] or body.lstrip().startswith(b'<')
+    issue = None
+    review_kind = 'review'
     try:
-        site.archive.decode(item, district, body)
-        recognised = True
-    except UnrecognisedDistribution as issue:
-        site.notices.review(district, url, item['checked'], f'{district}: archived {role} for review ({issue}): {url}')
-        recognised = False
-    if 'html' in item['mime'] or body.lstrip().startswith(b'<'):
-        if not recognised:
-            heading = BeautifulSoup(body, 'html.parser').find('h1')
-            recognised = bool(heading and district.casefold() in words(heading).casefold()
-                              and DIST_LINK.search(words(heading)))
-        # A new layout may move its figures into a linked workbook. Retain
-        # that document even while a reader for the new format is pending.
-        if role != 'attachment':
-            for link, label in distribution_links(body, item['resolved'], attachments=True).items():
-                if link != url and re.search(r'\.(?:xlsx?|csv|pdf)\b|download', link + ' ' + label, re.I):
-                    inspect_publication(site, link, district, 'attachment')
-    # Expand coverage on an advertised distribution or a recognised direct
-    # probe. A generic HTTP-200 page at a guessed URL is insufficient.
-    return role == 'distribution' or recognised
+        check.record_figures(site.archive.decode(item, district, body))
+    except UnrecognisedDistribution as exc:
+        issue = str(exc)
+    if html and issue:
+        soup = BeautifulSoup(body, 'html.parser')
+        main = soup.find('main') or soup
+        heading = main.find('h1')
+        if heading and re.match(re.escape(district) + r'\b', words(heading), re.I) and DIST_LINK.search(words(heading)):
+            check.available = True
+            if not main.find('table'):
+                # Keep an empty page distinct from a later unfamiliar table at
+                # the same URL, so the latter can still trigger a review notice.
+                message = f"{item['checked']}  {district}: distribution page available, no table yet ({url})"
+                site.notices.emit(district, [('empty_page', url, message)])
+                issue = None
+            else:
+                # Older collectors recorded empty pages as an ordinary review.
+                # An unfamiliar results table at that URL still needs attention.
+                review_kind = 'distribution_table_review'
+    if issue:
+        site.notices.review(district, url, item['checked'], f'{district}: archived {role} for review ({issue}): {url}',
+                            kind=review_kind)
+    if html and role != 'attachment':
+        # A document linked from a placeholder can hold the actual results.
+        for link, label in distribution_links(body, item['resolved'], attachments=True).items():
+            if link != url and re.search(r'\.(?:xlsx?|csv|pdf)\b|download', link + ' ' + label, re.I):
+                inspect_publication(site, link, check, 'attachment')
 
 
-def check_district(site, district, url):
+def check_district(site, check, url):
+    district = check.name
     parent, body = site.get(url, district, 'district')
     if parent:
         site.notices.inspect(district, parent, body)
     links = distribution_links(body, parent['resolved']) if parent else {}
-    found = False
     if parent and has_inline_distribution(body):
+        check.available = True
         try:
-            site.archive.decode(parent, district, body)
-            found = True
+            check.record_figures(site.archive.decode(parent, district, body))
         except UnrecognisedDistribution as issue:
             site.notices.review(district, url, parent['checked'], f'{district}: inline distribution needs review ({issue}): {url}')
     if links:
         for link in links:
-            if inspect_publication(site, link, district, 'distribution'):
-                found = True
+            inspect_publication(site, link, check, 'distribution')
     else:
         slug = district.lower().replace(' ', '-')
         probe = url.rstrip('/') + '/' + slug + '-results-distribution'
-        found = inspect_publication(site, probe, district, 'probe') or found
-    return found
+        inspect_publication(site, probe, check, 'probe')
 
 
 def select_districts(archive, pages, year, requested, all_districts):
@@ -305,6 +336,7 @@ def sweep(site, year, args):
     if len(pages) != expected:
         print(f'Warning: VEC index contains {len(pages)} of {expected} expected districts.', flush=True)
     selected = select_districts(site.archive, pages, year, args.district, args.all_districts)
+    checks = {name: DistrictCheck(name) for name in selected}
     print(f'{now()} Checking {len(selected)} of {len(pages)} districts.', flush=True)
     if year == 2026:
         downloads, body = site.get(DOWNLOADS, '', 'downloads')
@@ -312,29 +344,36 @@ def sweep(site, year, args):
             for link, label in distribution_links(body, downloads['resolved']).items():
                 names = [name for name in pages if re.search(r'\b' + re.escape(name) + r'\b', label + ' ' + unquote(link).replace('-', ' '), re.I)]
                 if len(names) == 1:
-                    if inspect_publication(site, link, names[0], 'distribution'):
+                    name = names[0]
+                    check = checks.setdefault(name, DistrictCheck(name))
+                    inspect_publication(site, link, check, 'distribution')
+                    if check.available:
                         site.archive.set('distribution_seen', 'yes')
                 else:
                     item, _ = site.get(link, '', 'election publication')
                     if item:
                         site.notices.review('', link, item['checked'], f'Election-wide distribution link archived for review: {link}')
                         site.archive.set('distribution_seen', 'yes')
-    found, errors = [], 0
+    errors = 0
     for name in selected:
+        check = checks[name]
         try:
-            if check_district(site, name, pages[name]):
-                found.append(name)
-                site.archive.set('distribution_seen', 'yes')
+            check_district(site, check, pages[name])
         except (requests.RequestException, ValueError) as exc:
             errors += 1
             print(f'{name}: check failed: {exc}', flush=True)
         finally:
+            if check.available:
+                site.archive.set('distribution_seen', 'yes')
             # The district page can already hold a usable result even if its
             # detail link timed out or the VEC asked us to pause requests.
             publish_official_results(site.archive, year)
     if year == 2026 and not args.district and not args.all_districts:
         site.archive.set('rotation', str(int(site.archive.setting('rotation', '0')) + 4))
-    print(f'Published distributions located in {len(found)} of {len(selected)} district checks; {errors} errors.', flush=True)
+    available = sum(check.available for check in checks.values())
+    readable = sum(check.readable for check in checks.values())
+    print(f'Districts checked: {len(checks)}. Distribution pages available: {available}. '
+          f'Districts with readable distribution data: {readable}. Check errors: {errors}.', flush=True)
     return errors
 
 
@@ -349,6 +388,9 @@ def reparse(archive):
             continue
         try:
             archive.decode(row, row['district'], body)
+        except EmptyDistribution:
+            # A placeholder is a valid archived observation before any round.
+            continue
         except UnrecognisedDistribution as issue:
             issues += 1
             print(f"{row['district']}: {row['hash']} needs review ({issue})")

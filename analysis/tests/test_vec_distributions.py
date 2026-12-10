@@ -17,6 +17,12 @@ from vec_distribution_reader import read_distribution, UnrecognisedDistribution
 from vec_official_results import combined_facts, forecast_facts
 
 
+def district_check(site, name, url):
+    result = vec.DistrictCheck(name)
+    vec.check_district(site, result, url)
+    return result
+
+
 def table(last_row=True):
     rows = [
         ['', 'A', 'B', 'C', 'TOTAL'],
@@ -31,6 +37,26 @@ def table(last_row=True):
 
 
 class VecDistributionTests(unittest.TestCase):
+    def test_current_vec_transfer_table(self):
+        # The VEC prints the party below each ballot name and labels the
+        # donor's transfer cell. Later rounds leave the donor column blank.
+        page = (table()
+                .replace(b'<td>A</td>', b'<th><a>A</a><hr><div>Party One</div></th>', 1)
+                .replace(b'Total first preference votes recorded for each candidate', b'First preference votes')
+                .replace(b'Transfer of 2 ballot papers of C (1st excluded candidate)',
+                         b'2 ballot papers transferred from 1st excluded candidate, C')
+                .replace(b'<td>0</td><td>2</td><td></td>', b'<td>0</td><td>2</td><td>Excluded</td>'))
+        result = read_distribution(page, 'Example')
+        self.assertEqual(result['first_preferences'], {'A':5, 'B':4, 'C':2})
+        self.assertEqual(result['rounds'][0]['transfers'], {'A':0, 'B':2})
+        self.assertEqual(result['final_tcp'], {'A':5, 'B':6})
+        pending = read_distribution(page.split(b'<tr><td>FINAL TOTAL')[0] + b'</table>', 'Example')
+        self.assertEqual(pending['pending_transfer']['excluded'], 'C')
+        self.assertIsNone(pending['final_tcp'])
+        with self.assertRaises(UnrecognisedDistribution) as failed:
+            read_distribution(page.replace(b'<td>0</td>', b'<td>Excluded</td>'), 'Example')
+        self.assertEqual(failed.exception.opening['first_preferences'], result['first_preferences'])
+
     def test_complete_intermediate_piles_and_conflicting_sources(self):
         opening = dict(A=5, B=4, C=3, D=2, E=1)
         first = dict(A=5, B=4, C=4, D=2)
@@ -130,8 +156,8 @@ class VecDistributionTests(unittest.TestCase):
                 site.session.get = Mock(side_effect=[page(updated), missing, page(b'', 304), missing])
                 console = StringIO()
                 with redirect_stdout(console):
-                    self.assertFalse(vec.check_district(site, 'Example', url))
-                    self.assertFalse(vec.check_district(site, 'Example', url))
+                    self.assertFalse(district_check(site, 'Example', url).available)
+                    self.assertFalse(district_check(site, 'Example', url).available)
                 lines = console.getvalue().splitlines()
                 self.assertEqual(len(lines), 2)
                 self.assertIn('Counting stages [Candidate | Balance]', lines[0])
@@ -148,8 +174,8 @@ class VecDistributionTests(unittest.TestCase):
                 site.session.get = Mock(side_effect=[page(before), missing, page(changed_votes), missing])
                 console = StringIO()
                 with redirect_stdout(console):
-                    vec.check_district(site, 'Example', url)
-                    vec.check_district(site, 'Example', url)
+                    district_check(site, 'Example', url)
+                    district_check(site, 'Example', url)
                 self.assertEqual(console.getvalue(), '')
                 self.assertEqual(lines, site.notices.log.read_text(encoding='utf-8').splitlines())
 
@@ -160,17 +186,20 @@ class VecDistributionTests(unittest.TestCase):
                 notices = vec.Website(archive, spacing=0).notices
                 source = {'resolved': vec.INDEX[2026] + '/example', 'checked': '2026-12-10T03:00:00+00:00'}
                 table = '<table><tr><td>12</td></tr></table>'
-                with redirect_stdout(StringIO()):
+                console = StringIO()
+                with redirect_stdout(console):
                     notices.inspect('Example', source, '<main><h2>Stages</h2>' + table + '</main>')
                     notices.inspect('Example', source, '<main><h2>Stages</h2>' + table * 2 + '</main>')
                     notices.inspect('Example', source, '<main><h2>Stages</h2>' + table.replace('12', '42') * 2 + '</main>')
                     notices.review('Example', source['resolved'], source['checked'], 'unfamiliar format')
                     notices.review('Example', source['resolved'], source['checked'], 'unfamiliar format')
                 lines = notices.log.read_text(encoding='utf-8').splitlines()
-                self.assertEqual(len(lines), 3)
-                self.assertIn('new table: Stages', lines[0])
-                self.assertIn('table 2 with these labels', lines[1])
-                self.assertIn('unfamiliar format', lines[2])
+                self.assertEqual(len(lines), 4)
+                self.assertIn('first visit', lines[0])
+                self.assertIn('initial table: Stages', lines[1])
+                self.assertIn('new table: Stages (table 2 with these labels)', lines[2])
+                self.assertIn('unfamiliar format', lines[3])
+                self.assertEqual(console.getvalue().splitlines(), [lines[0], lines[2], lines[3]])
 
     def test_transfers_and_pending_round(self):
         result = read_distribution(table(), 'Example')
@@ -217,7 +246,17 @@ class VecDistributionTests(unittest.TestCase):
             read_distribution((base + count_table('Preferred votes')).encode(), 'Example')
         body = base + '<section><h3>Preference distribution results</h3>' + count_table('Votes after distribution')
         self.assertTrue(vec.has_inline_distribution(body.encode()))
-        self.assertIsNone(read_distribution(body.encode(), 'Example')['final_tcp'])
+        reconciled = read_distribution(body.encode(), 'Example')
+        self.assertFalse(reconciled['published_as_finished'])
+        self.assertEqual(reconciled['final_tcp'], {'A': 8, 'B': 2})
+        member = '<div><h2>Elected member</h2><p><b>A</b><em>Party</em></p></div>'
+        self.assertEqual(read_distribution((body + member).encode(), 'Example')['final_tcp'], {'A':8, 'B':2})
+        self.assertIsNone(read_distribution((body + member.replace('>A<', '>B<')).encode(), 'Example')['final_tcp'])
+        incomplete = body.replace('Votes after distribution</th><th>% votes</th></tr><tr><td>A</td><td>P</td><td>8',
+                                  'Votes after distribution</th><th>% votes</th></tr><tr><td>A</td><td>P</td><td>9')
+        self.assertIsNone(read_distribution((incomplete + member).encode(), 'Example')['final_tcp'])
+        with self.assertRaises(UnrecognisedDistribution):
+            read_distribution((base + count_table('Preferred votes') + member).encode(), 'Example')
         finished = body + '<p>We have finished the preference distribution for this district.</p></section>'
         self.assertEqual(read_distribution(finished.encode(), 'Example')['final_tcp'], {'A': 8, 'B': 2})
 
@@ -240,9 +279,9 @@ class VecDistributionTests(unittest.TestCase):
                     response(304, url), response(304, probe),
                     response(304, url), response(200, probe, partial),
                 ])
-                self.assertFalse(vec.check_district(site, 'Example', url))
+                self.assertFalse(district_check(site, 'Example', url).available)
                 for _ in range(4):
-                    self.assertTrue(vec.check_district(site, 'Example', url))
+                    self.assertTrue(district_check(site, 'Example', url).readable)
                 events = database.db.execute('SELECT status,hash FROM revisions WHERE url=? ORDER BY id', (probe,)).fetchall()
                 self.assertEqual([r['status'] for r in events], [404, 200, 200, 200])
                 self.assertEqual(events[1]['hash'], events[3]['hash'])
@@ -266,6 +305,64 @@ class VecDistributionTests(unittest.TestCase):
                 archive.set('distribution_seen', 'yes')
                 self.assertEqual(vec.select_districts(archive, names, 2026, None, False), sorted(names))
 
+    def test_sweep_distinguishes_available_pages_from_readable_districts(self):
+        index = vec.INDEX[2026]
+        districts = {n: f'{index}/results-by-district/{n}-District-results'
+                     for n in ('Eureka', 'Mornington', 'Example')}
+        detail = {n: f'{u}/{n.lower()}-results-distribution' for n,u in districts.items()}
+        def placeholder(name):
+            return f'<main><h1>{name} District distribution of preferences</h1><p>Formal votes: 50,000</p></main>'
+        pages = {
+            index: ''.join(f'<a href="{url}">{n} District</a>' for n,url in districts.items()),
+            vec.DOWNLOADS: f'<a href="{detail["Eureka"]}">Eureka distribution</a>',
+            districts['Eureka']: f'<a href="{detail["Eureka"]}">Distribution</a>',
+            districts['Mornington']: '<h1>Mornington District</h1>',
+            districts['Example']: '<h1>Example District</h1>',
+            detail['Eureka']: placeholder('Eureka'),
+            detail['Mornington']: placeholder('Mornington'),
+            detail['Example']: '<h1>Page unavailable</h1>',
+        }
+        def reply(url, **kwargs):
+            return SimpleNamespace(status_code=200, content=pages[url].encode(), url=url, is_redirect=False,
+                                   headers={'Content-Type':'text/html'})
+        with TemporaryDirectory() as folder:
+            archive = vec.Archive(Path(folder))
+            with closing(archive.db):
+                site = vec.Website(archive, spacing=0)
+                site.session.get = reply
+                def sweep():
+                    output = StringIO()
+                    with redirect_stdout(output):
+                        self.assertEqual(vec.sweep(site, 2026, SimpleNamespace(district=None, all_districts=True)), 0)
+                    return output.getvalue()
+                empty = sweep()
+                self.assertIn('Districts checked: 3. Distribution pages available: 2. '
+                              'Districts with readable distribution data: 0.', empty)
+                self.assertEqual(empty.count('distribution page available, no table yet'), 2)
+                self.assertEqual(archive.setting('distribution_seen', ''), 'yes')
+                # An unfamiliar table warrants a fresh review at the same URL.
+                with redirect_stdout(StringIO()):
+                    site.notices.review('Mornington', detail['Mornington'], '2026-12-09', 'old placeholder review')
+                pages[detail['Mornington']] = placeholder('Mornington').replace('</main>', '<table></table></main>')
+                self.assertIn('Mornington: archived probe for review', sweep())
+                self.assertNotIn('Mornington: archived probe for review', sweep())
+                # Readable data may arrive inline, in an attachment, or as the
+                # opening FP row in the detail publication before an exclusion.
+                # Count Eureka only once across the downloads and district pages.
+                attachment = vec.SITE + '/download/eureka'
+                pages[detail['Eureka']] = placeholder('Eureka').replace(
+                    '</main>', f'<a href="{attachment}">Download XLS</a></main>')
+                pages[attachment] = table().decode().replace('Example District', 'Eureka District')
+                pages[districts['Eureka']] = pages[attachment]
+                pages[detail['Mornington']] = table().decode().replace('Example District', 'Mornington District').split(
+                    '<tr><td>Transfer of')[0] + '</table>'
+                self.assertIn('Distribution pages available: 2. Districts with readable distribution data: 2.', sweep())
+                self.assertIn('Districts with readable distribution data: 2.', sweep())
+                pages[districts['Eureka']] = '<h1>Eureka District</h1>'
+                self.assertIn('Districts with readable distribution data: 2.', sweep())
+                pages[detail['Mornington']] = placeholder('Mornington')
+                self.assertIn('Districts with readable distribution data: 1.', sweep())
+
     def test_new_format_and_throttling_preserve_archived_evidence(self):
         url = vec.SITE + '/results/example-distribution'
         content = b'<h1>Example District preference distribution</h1><a href="/media/example.xlsx">Download XLSX</a>'
@@ -281,7 +378,10 @@ class VecDistributionTests(unittest.TestCase):
                     reply(200, vec.SITE + '/media/example.xlsx', b'workbook', {'Content-Type': 'application/octet-stream'}),
                     reply(429, url, b'', {'Retry-After': '600'}),
                 ])
-                self.assertTrue(vec.inspect_publication(site, url, 'Example', 'probe'))
+                check = vec.DistrictCheck('Example')
+                vec.inspect_publication(site, url, check, 'probe')
+                self.assertTrue(check.available)
+                self.assertFalse(check.readable)
                 with self.assertRaises(vec.Backoff) as raised:
                     site.get(url, 'Example', 'probe')
                 self.assertEqual(raised.exception.seconds, 600)

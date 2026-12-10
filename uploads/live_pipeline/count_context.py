@@ -88,13 +88,9 @@ def matched_transfers(booth, pair):
     return transfers
 
 
-def _tcp_account(booths):
-    """Sum measured votes for one identifiable pair across an entire district.
-
-    The observed lead needs only counted booths. Estimating votes still to
-    come also needs a projection for every booth with counted or expected
-    votes. Omit that estimate when coverage is incomplete or opponents differ.
-    """
+def counted_tcp_totals(booths):
+    """Sum the observed ballots across reporting units only if every positive
+    count can be attributed to the same two candidates in this district."""
     totals = defaultdict(int)
     for booth in booths:
         counted = booth.get('tcp_votes_current', {})
@@ -104,7 +100,15 @@ def _tcp_account(booths):
                 return None
             for party, votes in mapped.items():
                 totals[party] += votes
-    if len(totals) != 2:
+    return totals if len(totals) == 2 else None
+
+
+def _tcp_account(booths):
+    """The observed lead needs only counted booths. Estimating votes still to
+    come also needs a projection for every booth with counted or expected
+    votes. Omit that estimate when coverage is incomplete or opponents differ."""
+    totals = counted_tcp_totals(booths)
+    if totals is None:
         return None
 
     # In a Labor–Coalition contest the simulator commonly exports its booth

@@ -79,7 +79,8 @@ class DistrictNotices:
             self.db.execute('''CREATE TABLE IF NOT EXISTS district_notices (
                 district TEXT, kind TEXT, identity TEXT, message TEXT,
                 PRIMARY KEY (district, kind, identity))''')
-            if not archive.setting('district_notice_baseline', ''):
+            baseline_version = archive.setting('district_notice_baseline', '')
+            if not baseline_version:
                 # On upgrade, use pages already captured before this watcher
                 # starts. A change published during downtime is then visible
                 # on its first new fetch. Include old versions so that an item
@@ -89,7 +90,13 @@ class DistrictNotices:
                     body = gzip.decompress(archive.raw(row['hash']).read_bytes())
                     self.db.executemany('INSERT OR IGNORE INTO district_notices VALUES (?,?,?,NULL)',
                                         ((row['district'], kind, key) for kind, key, _ in district_items(body, row['resolved'])))
-                self.db.execute("INSERT INTO settings VALUES ('district_notice_baseline','1')")
+            if baseline_version != '2':
+                # Existing archives already have a first visit, including
+                # districts whose first page contained no links or tables.
+                self.db.execute("""INSERT OR IGNORE INTO district_notices
+                                   SELECT DISTINCT district,'baseline','',NULL FROM revisions
+                                   WHERE role='district' AND status=200 AND hash IS NOT NULL""")
+                self.db.execute("INSERT OR REPLACE INTO settings VALUES ('district_notice_baseline','2')")
 
         # SQLite is the durable record. Recover the readable log if a previous
         # process stopped between recording a discovery and appending its line.
@@ -98,26 +105,42 @@ class DistrictNotices:
         if not self.log.exists() or self.log.read_bytes() != recorded:
             write_complete(self.log, recorded)
 
-    def emit(self, district, entries):
+    def emit(self, district, entries, *, first_visit=False):
         lines = []
+        console = []
         with self.db:
             for kind, key, message in entries:
                 added = self.db.execute('INSERT OR IGNORE INTO district_notices VALUES (?,?,?,?)',
                                         (district, kind, key, message))
                 if added.rowcount:
                     lines.append(message)
+                    if not first_visit or kind == 'baseline':
+                        console.append(message)
         if lines:
             with self.log.open('a', encoding='utf-8', newline='\n') as log:
                 log.writelines(line + '\n' for line in lines)
-            for line in lines:
+            for line in console:
                 # Windows terminals and redirected output can use a narrower
                 # character set than the UTF-8 VEC page and discovery log.
                 encoding = sys.stdout.encoding or 'utf-8'
                 print(line.encode(encoding, errors='backslashreplace').decode(encoding), flush=True)
 
     def inspect(self, district, source, body):
-        self.emit(district, ((kind, key, f"{source['checked']}  {district} — new {kind}: {description}")
-                             for kind, key, description in district_items(body, source['resolved'])))
+        seen = self.db.execute("SELECT 1 FROM district_notices WHERE district=? AND kind='baseline' AND identity=''",
+                               (district,)).fetchone()
+        stamp = f"{source['checked']}  {district}"
+        status = 'new' if seen else 'initial'
+        entries = [(kind, key, f"{stamp} — {status} {kind}: {description}")
+                   for kind, key, description in district_items(body, source['resolved'])]
+        if not seen:
+            # Keep the entire initial inventory available for inspection, even
+            # if the district already links to an unfamiliar publication. Only
+            # subsequent additions can be identified as changes to this page.
+            distinct = {(kind, key) for kind, key, _ in entries}
+            counts = Counter(kind for kind, _ in distinct)
+            entries.insert(0, ('baseline', '', f"{stamp} — first visit. Initial inventory in discoveries.log "
+                                               f"(links: {counts['link']}, tables: {counts['table']})."))
+        self.emit(district, entries, first_visit=not seen)
 
-    def review(self, district, url, checked, message):
-        self.emit(district, [('review', url, f'{checked}  {message}')])
+    def review(self, district, url, checked, message, *, kind='review'):
+        self.emit(district, [(kind, url, f'{checked}  {message}')])

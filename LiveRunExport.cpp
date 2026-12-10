@@ -387,7 +387,8 @@ json seatPartyBandMaps(
 template <typename Value>
 json tcpPairRecords(
 	std::map<std::pair<int, int>, Value> const& items,
-	PartyNames const& parties, LiveData::FinalSeatResult const* official)
+	PartyNames const& parties, LiveData::FinalSeatResult const* official,
+	std::map<int, std::string> const& displayNames)
 {
 	json array = json::array();
 	for (auto const& [pair, value] : items) {
@@ -398,7 +399,8 @@ json tcpPairRecords(
 			if (c.report!=pair.first && c.report!=pair.second) continue;
 			auto& identity=record[c.report==pair.first ? "party_a" : "party_b"];
 			identity["candidate_id"]=c.id;
-			identity["candidate_name"]=c.name;
+			auto const name = displayNames.find(c.report);
+			identity["candidate_name"] = name != displayNames.end() ? name->second : c.name;
 			identity["first_preference_votes"]=c.votes;
 		}
 		if constexpr (std::is_same_v<Value, std::vector<float>>) {
@@ -494,19 +496,26 @@ json serializeReport(
 	result["fp_probability_band"] = floatArray2(report.fpProbabilityBand);
 	result["seat_fp_probability_band"] =
 		seatPartyBandMaps(report.seatFpProbabilityBand, parties);
+	// Use the same public names in each pairing as in the saved seat report.
+	// The official distribution roster separately retains the EC's names and IDs.
+	auto seatPairs = [&](auto const& values, size_t index) {
+		static std::map<int, std::string> const empty;
+		auto const& names = index < report.seatCandidateNames.size() ? report.seatCandidateNames[index] : empty;
+		return tcpPairRecords(values, parties, election.getOfficialPrimaries(report.seatName.at(index)), names);
+	};
 	json seatTcpBands = json::array();
 	for (auto const& seat : report.seatTcpProbabilityBand) {
-		seatTcpBands.push_back(tcpPairRecords(seat, parties,election.getOfficialPrimaries(report.seatName.at(seatTcpBands.size()))));
+		seatTcpBands.push_back(seatPairs(seat, seatTcpBands.size()));
 	}
 	result["seat_tcp_probability_band"] = std::move(seatTcpBands);
 	json seatTcpScenarios = json::array();
 	for (auto const& seat : report.seatTcpScenarioPercent) {
-		seatTcpScenarios.push_back(tcpPairRecords(seat, parties,election.getOfficialPrimaries(report.seatName.at(seatTcpScenarios.size()))));
+		seatTcpScenarios.push_back(seatPairs(seat, seatTcpScenarios.size()));
 	}
 	result["seat_tcp_scenario_percent"] = std::move(seatTcpScenarios);
 	json seatTcpWins = json::array();
 	for (auto const& seat : report.seatTcpWinPercent) {
-		seatTcpWins.push_back(tcpPairRecords(seat, parties,election.getOfficialPrimaries(report.seatName.at(seatTcpWins.size()))));
+		seatTcpWins.push_back(seatPairs(seat, seatTcpWins.size()));
 	}
 	result["seat_tcp_win_percent"] = std::move(seatTcpWins);
 	result["seat_tpp_probability_band"] = floatArray2(report.seatTppProbabilityBand);

@@ -112,8 +112,10 @@ def summary(numerical, run_folder=None):
         seats[name] = {
             'holder': {'party_id': str(_at(report.get('seatIncumbents', []), i)),
                        'margin': _at(report.get('seatMargins', []), i)},
+            # An excluded candidate can feature in a distribution report long
+            # after they cease to appear among the simulated winners.
             'candidates': {p: {'party': parties.get(p, p), 'name': candidates.get(p)}
-                           for p in pairs(_at(report['seatPartyWinFrequencies'], i, {}))},
+                           for p in dict.fromkeys([*pairs(_at(report['seatPartyWinFrequencies'], i, {})), *candidates])},
             'win_percent': pairs(_at(report['seatPartyWinFrequencies'], i, {})),
             'fp_percentiles': {p: bands(v, thresholds) for p, v in
                                pairs(_at(report.get('seatFpBands', []), i, {})).items()},
