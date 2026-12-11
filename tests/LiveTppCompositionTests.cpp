@@ -1599,6 +1599,10 @@ void testFixedCoalitionOpponent() {
     empty.broadLogOdds = std::log(2.);
     empty.update(regional,fp,10,-1,100,normal);
     for (size_t p = 0; p < 2; ++p) checkClose(regional.results.labor[p]-before[p],10.*(1.4/1.7-.7));
+    auto districtEvidence = scenario;
+    empty.broadLogOdds = 0.;
+    empty.update(districtEvidence,fp,10,-1,100,normal,{},{{7,std::log(2.)}});
+    for (size_t p = 0; p < 2; ++p) checkClose(districtEvidence.results.labor[p],regional.results.labor[p]);
     // Empty feed labels and the first partner's withdrawal leave its
     // retained positive count in its own account. New NAT evidence can fill
     // that account without spending the original LIB ballots twice.

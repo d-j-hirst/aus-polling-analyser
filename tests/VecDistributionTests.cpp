@@ -11,6 +11,10 @@ int main() {
     feed.candidates[10].name = "Anna North";
     feed.candidates[20].name = "Sam East";
     feed.candidates[30].name = "Alex West";
+    for (auto [id, code] : std::map<int, std::string>{{10,"ONP"}, {20,"NAT"}, {30,"ALP"}}) {
+        feed.candidates[id].party = id;
+        feed.parties[id].shortCode = code;
+    }
     json fp{{"fp", {{"NORTH, Anna", 5}, {"EAST, Sam", 4}, {"WEST, Alex", 2}}},
             {"finalists", json::array()}, {"tcp", json::object()}};
     json pair = fp;
@@ -24,6 +28,13 @@ int main() {
     add("01:00:00.123", fp);
     add("01:10:00", pair);
     add("01:30:00", full);
+    auto withTpp = full;
+    withTpp["tpp"] = {{"EAST, Sam",7},{"WEST, Alex",4}};
+    add("01:32:00", withTpp);
+    withTpp["tpp"]["EAST, Sam"] = 6; // One ballot short.
+    add("01:34:00", withTpp);
+    withTpp["tpp"] = full["tcp"]; // NAT vs ON is a different question.
+    add("01:36:00", withTpp);
     add("01:40:00", nullptr);
     auto at = [&](std::string time, bool valid = true) {
         auto election = feed;
@@ -39,6 +50,14 @@ int main() {
     assert(second.distributionInProgress->finalists && !second.finalResult && second.distributionInProgress->tcp.empty());
     auto last = at("12:30:00");
     assert(last.finalResult->tcp.at(20) == 6 && last.finalResult->winner == 20 && !last.distributionInProgress);
+    assert(last.finalResult->tpp.empty());
+    auto measured = at("12:32:00").finalResult;
+    assert(measured->tpp.at(1) == 4 && measured->tpp.at(2) == 7);
+    assert(measured->tcp == last.finalResult->tcp && measured->winner == last.finalResult->winner);
+    for (auto time : {"12:34:00", "12:36:00"}) {
+        auto separateInvalid = at(time, false).finalResult;
+        assert(separateInvalid && separateInvalid->tpp.empty() && separateInvalid->tcp == last.finalResult->tcp);
+    }
     assert(!at("12:41:00").finalResult && !at("12:41:00").distributionInProgress);
     full["tcp"]["EAST, Sam"] = 12;
     add("01:45:00",full);

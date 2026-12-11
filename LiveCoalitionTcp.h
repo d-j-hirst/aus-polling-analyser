@@ -111,7 +111,7 @@ struct Prepared {
     std::vector<FlowEvidence> evidence;
     template<class Normal>
     void update(CoalitionPreference::Scenario&,CoalitionPreference::Shares const&,int,int,double,Normal,
-        std::array<double,2> countedRevisions = {}) const;
+        std::array<double,2> countedRevisions = {}, CoalitionPreference::Shares const& districtFlowShifts = {}) const;
     std::array<double,4> futureTotals{}, countedPrimaries{};
     std::array<double,2> pendingTotals{}, countedTotals{};
     double future = 0, minimumFormal = 0, genericOtherLogOdds = 0;
@@ -390,18 +390,21 @@ GeographicFlowDraw drawGeographicFlows(Prepared const& model, Normal normal) {
 // A label change supplies neither ballots nor a preference observation.
 template<class Normal>
 void Prepared::update(CoalitionPreference::Scenario& scenario, CoalitionPreference::Shares const& current,
-    int national, int others, double turnout, Normal normal, std::array<double,2> countedRevisions) const {
+    int national, int others, double turnout, Normal normal, std::array<double,2> countedRevisions,
+    CoalitionPreference::Shares const& districtFlowShifts) const {
     // The ordinary seat calculation can learn about preferences from
     // comparable counts elsewhere before any local TCP. Give both matchups
     // that same evidence for their minor voters. The local fit below then
     // measures departures from these updated expectations.
-    if (broadLogOdds != 0) {
+    if (broadLogOdds != 0 || !districtFlowShifts.empty()) {
         double const otherRate = scenario.rates.at(others);
         for (auto [party,n] : current) scenario.rates.try_emplace(party,otherRate);
         std::array<double,2> movement{};
         for (auto& [party,rate] : scenario.rates) {
             if (party == 0 || party == 1 || party == national) continue;
-            double revised = CoalitionPreference::shiftedRate(rate,broadLogOdds);
+            double const learned = districtFlowShifts.contains(party) ? districtFlowShifts.at(party) : 0.;
+            if (broadLogOdds == 0 && learned == 0) continue;
+            double revised = CoalitionPreference::shiftedRate(rate,broadLogOdds+learned);
             auto fp = current.find(party);
             if (fp != current.end()) {
                 for (int p = 0; p < 2; ++p)

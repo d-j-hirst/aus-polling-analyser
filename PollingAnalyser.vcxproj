@@ -493,6 +493,7 @@
     <ClInclude Include="LivePreferenceLearning.h" />
     <ClInclude Include="LiveStatewidePreferences.h" />
     <ClInclude Include="LiveFpTpp.h" />
+    <ClInclude Include="LiveDistrictTppLearning.h" />
     <ClInclude Include="LiveMinorCategory.h" />
     <ClInclude Include="TurnoutModel.h" />
     <ClInclude Include="DeclarationAllocation.h" />

@@ -147,21 +147,35 @@ void LiveV2::Election::prepareTppIntegration() {
                 + tppCategoryCodes.size() + LiveTppComposition::ReportingOrderFactors));
 }
 
+struct LiveV2::Election::ClassicAccounts {
+    std::map<int,LiveFpTpp::District> districts;
+    LiveFpTpp::Shares finalDistrictLogOdds;
+};
+
 // Prepare the evidence each simulated district uses to turn primaries into
 // TPP. Ordinary, early and declaration counts retain their own FP mix when
 // assigning measured transfers. For voters still awaiting that count, save
 // what matched counts elsewhere and in this district say about preferences.
 // The simulator supplies the primary shares, starting rates and turnout for each draw.
 void LiveV2::Election::prepareClassicPreferenceAccounts() {
-    if (optionalPreferential) return; // Exhausted ballots need a separate denominator.
-    auto accounts = std::make_shared<std::map<int,LiveFpTpp::District>>();
+    auto accounts = std::make_shared<ClassicAccounts>();
+    // The optional-preference path models continuing totals without assigning
+    // the exhausted papers to original parties. Sharing a donor-rate residual
+    // needs comparable source and destination accounts on that same population.
+    if (optionalPreferential) {
+        classicPreferenceAccounts = std::move(accounts);
+        return;
+    }
+    std::vector<LiveDistrictTppLearning::Observation> finalCounts;
     auto const& error = tppTransferCalibration->factors.mean;
     for (size_t s = 0; s < seats.size(); ++s) {
         auto const& seat = seats[s];
-        // Two Coalition candidates need distinct leakage accounts. A final
-        // official TPP already supersedes every estimate of missing transfers.
-        if (seat.splitCoalitionCandidates || inactiveContests.contains(seat.name) ||
-            (seat.finalResult && !seat.finalResult->tpp.empty())) continue;
+        // With two Coalition candidates the separate matchup calculation owns
+        // leakage between them. A single combined Coalition FP cannot identify
+        // that leakage from a district total. Those seats can still receive
+        // shared evidence for minor parties in prepareCoalitionTcpForecasts.
+        bool const final = seat.finalResult && !seat.finalResult->tpp.empty();
+        if (seat.splitCoalitionCandidates || inactiveContests.contains(seat.name)) continue;
         int const projectIndex = tppProjectSeatIndices.at(s);
         auto observation = getPreferenceCountObservation(projectIndex);
         // A published three-way tally can identify transfers among all three
@@ -169,7 +183,8 @@ void LiveV2::Election::prepareClassicPreferenceAccounts() {
         // and the exclusion from the same sample; keep its established input.
         if (observation && !observation->candidateTotals.empty() && run.preferenceModel &&
             run.preferenceModel->isActive() && run.preferenceModel->coversDistrict(projectIndex)) continue;
-        auto& account = (*accounts)[projectIndex];
+        LiveFpTpp::District account;
+        LiveFpTpp::Shares measured;
         for (int opponent : {1,natPartyIndex})
             if (auto curve = sourceSeatTcp(projectIndex,opponent)) account.sourceArea = *curve;
         // The booth hierarchy compares matched FP and Labor-Coalition counts
@@ -205,6 +220,7 @@ void LiveV2::Election::prepareClassicPreferenceAccounts() {
             auto const& booth = readBooths().at(b);
             auto const bounds = booth.tppLowerBounds(natPartyIndex);
             if (LiveFpTpp::total(bounds) <= 0) continue;
+            if (final) for (auto [p,n] : bounds) measured[partyGroup(p)] += n;
             auto const& original = booth.tppCount(natPartyIndex);
             auto const* basis = booth.retainedClassic ? &booth.retainedClassic->basis :
                 (booth.tcpBasis ? &*booth.tcpBasis : nullptr);
@@ -226,8 +242,72 @@ void LiveV2::Election::prepareClassicPreferenceAccounts() {
                 LiveFpTpp::recordLocalTransfers(account,grouped(origins.fp),grouped(original),
                     booth.preferenceReliability(booth.tppPreferencePrimaries(),original));
         }
+        if (final) {
+            if (auto comparison = finalTppComparison(int(s),account,measured))
+                finalCounts.push_back(std::move(*comparison));
+        } else accounts->districts.emplace(projectIndex,std::move(account));
+    }
+    accounts->finalDistrictLogOdds = LiveDistrictTppLearning::fit(finalCounts);
+    for (auto [party,shift] : accounts->finalDistrictLogOdds) {
+        for (auto& [district,account] : accounts->districts)
+            account.districtFlowOdds[party] = std::exp(shift);
+        logger << "Final district TPP, shared change in Labor preference log odds for "
+            << project.parties().viewByIndex(party).abbreviation << ": " << shift << "\n";
     }
     classicPreferenceAccounts = std::move(accounts);
+}
+
+// Reconstruct a central forecast for the official primary mix with ONLY the
+// booth TPP available. The district total then supplies a single new transfer
+// observation. Its unconditional result will separately fix the seat in every
+// draw. Using the final turnout account here would feed the answer into its
+// own benchmark. Existing local and broader booth flow estimates stay in it.
+std::optional<LiveDistrictTppLearning::Observation> LiveV2::Election::finalTppComparison(
+    int seatIndex, LiveFpTpp::District const& account, LiveFpTpp::Shares const& measured) const {
+    auto const& seat = seats.at(seatIndex);
+    auto const& final = *seat.finalResult;
+    auto const& baseline = *sim.getLiveBaselineReport();
+    size_t const district = tppProjectSeatIndices.at(seatIndex);
+    double const formal = LiveFpTpp::total(final.fp);
+    if (formal <= 0 || formal != LiveFpTpp::total(final.tpp) || formal != LiveFpTpp::total(final.tcp) ||
+        LiveFpTpp::total(measured) >= formal || district >= baseline.seatPartyMeanFpShare.size() ||
+        district >= baseline.seatPartyOneMarginAverage.size()) return {};
+    // Equal ballot populations are needed to interpret a difference as
+    // preferences. In particular, exhausted votes cannot count as transfers
+    // to the Coalition. Only an identifiable, single Coalition opponent
+    // allows its own FP votes to be removed from the preference pool.
+    if (natPartyIndex > 1 && getAt(final.fp,1,0.) > 0 && getAt(final.fp,natPartyIndex,0.) > 0) return {};
+    auto coalitionGroup = [&](int p) { return natPartyIndex > 1 && p == natPartyIndex ? 1 : p; };
+    LiveFpTpp::Shares current, prior, rates;
+    // A finalist's display slot can differ from their original preference
+    // source. Retain their original party when comparing the ballots.
+    if (final.distribution) {
+        for (auto const& candidate : final.distribution->candidates)
+            current[coalitionGroup(candidate.source)] += 100.*candidate.votes/formal;
+    } else for (auto [p,n] : final.fp) current[coalitionGroup(p)] += 100.*n/formal;
+    for (auto [p,n] : baseline.seatPartyMeanFpShare[district])
+        if (p != CoalitionPartnerIndex) prior[coalitionGroup(p)] += n;
+    if (prior.empty() || current[0] <= 0 || current[1] <= 0) return {};
+    for (auto [p,percent] : preferenceFlowMap) rates[p] = percent*.01;
+    for (auto [p,rate] : seat.partyPreferenceFlows)
+        rates[p == seat.liveIndependentPartyIndex ? run.indPartyIndex : p] = rate;
+    for (auto const* mix : {&prior,&current})
+        for (auto [p,n] : *mix) rates.try_emplace(p,rates.at(OthersIndex));
+    for (auto [p,n] : account.covered) rates.try_emplace(p,rates.at(OthersIndex));
+    LiveDistrictTppLearning::Observation row;
+    auto prediction = LiveFpTpp::project(account,prior,50.+baseline.seatPartyOneMarginAverage[district],
+        current,std::move(rates),formal,getAt(measured,0,0.),getAt(measured,1,0.),&row);
+    if (!prediction || row.missing <= 0) return {};
+    row.surprise = final.tpp.at(0)-prediction->laborPercent*formal*.01;
+    std::erase_if(row.sensitivity,[&](auto const& entry) {
+        int p = entry.first;
+        return p < 0 || p == run.indPartyIndex || p >= project.parties().count();
+    });
+    logger << "Final district TPP comparison for " << seat.name << ": expected Labor "
+        << prediction->laborPercent << "%, counted " << 100.*final.tpp.at(0)/formal
+        << "%, unresolved donor ballots " << row.missing << " of " << row.donors
+        << (row.compatible() ? "\n" : " (difference exceeds those ballots; excluded from shared evidence)\n");
+    return row;
 }
 
 // Most booths stayed in their old district. Only ordinary venues with a
@@ -315,8 +395,9 @@ LiveSourceSeatTcp::Curve const* LiveV2::Election::sourceSeatTcp(int district,int
 
 LiveFpTpp::District const* LiveV2::Election::classicPreferenceAccount(int district) const {
     if (!classicPreferenceAccounts) return nullptr;
-    auto found = classicPreferenceAccounts->find(district);
-    return found == classicPreferenceAccounts->end() ? nullptr : &found->second;
+    auto const& districts = classicPreferenceAccounts->districts;
+    auto found = districts.find(district);
+    return found == districts.end() ? nullptr : &found->second;
 }
 
 double LiveV2::Election::heldOutPreferenceOffset(int excludedSeat) const {
@@ -903,6 +984,7 @@ void LiveV2::Election::prepareCoalitionTcpForecasts(Results2::Election const& pr
     Results2::Election const& currentElection, LiveInputRecovery::PairPreferenceHistory const& history,
     LiveInputRecovery::PairPreferenceHistory const& revisedFlows) {
     std::map<int,CoalitionTcpDistrict> prepared;
+    auto const& districtFlowShifts = classicPreferenceAccounts->finalDistrictLogOdds;
     std::array<int,2> const opponents{1,natPartyIndex};
     double const generic = preferenceFlowMap.at(PartyCollection::InvalidIndex)*.01;
     auto mapCounts = [&](Counts const& counts) {
@@ -977,7 +1059,9 @@ void LiveV2::Election::prepareCoalitionTcpForecasts(Results2::Election const& pr
                 source.party = canonicalParty(source.party);
                 if (source.group == LiveCoalitionTcp::SourceGroup::Other) {
                     if (centralRates.contains(source.party)) source.logOdds = LivePartialCount::logOdds(centralRates.at(source.party));
-                    source.logOdds += broadLogOdds;
+                    // Fit the local counts against the same updated minor-party
+                    // expectations that the simulation will use in both matchups.
+                    source.logOdds += broadLogOdds + getAt(districtFlowShifts,source.party,0.);
                 }
             }
         };
@@ -1090,7 +1174,7 @@ void LiveV2::Election::prepareCoalitionTcpForecasts(Results2::Election const& pr
         })) {
             // FP already updates both accounts in the iteration. A district
             // with shared evidence alone needs only that one change in odds.
-            if (broadLogOdds != 0) {
+            if (broadLogOdds != 0 || !districtFlowShifts.empty()) {
                 LiveCoalitionTcp::Prepared shared;
                 shared.broadLogOdds = broadLogOdds;
                 prepared.emplace(projectIndex,CoalitionTcpDistrict{s,std::move(shared)});
@@ -1119,7 +1203,8 @@ void LiveV2::Election::updateCoalitionMatchups(int district, CoalitionPreference
         found->second.accounts.update(scenario,primaries,natPartyIndex,OthersIndex,seats[s].node.totalFpVotesProjected(),
             [&](std::uint64_t term) { return variabilityNormal(0,1,s,term,CoalitionTcpDrawTag); },
             {getAt(scenarioCoalitionRecheckVotes,std::pair{s,1},0.),
-             getAt(scenarioCoalitionRecheckVotes,std::pair{s,natPartyIndex},0.)});
+             getAt(scenarioCoalitionRecheckVotes,std::pair{s,natPartyIndex},0.)},
+            classicPreferenceAccounts->finalDistrictLogOdds);
     };
     // The live principal independent can occupy the emerging slot in this
     // scenario. Match that voter's party to the received FP and TCP cohorts.

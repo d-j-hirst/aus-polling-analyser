@@ -7,6 +7,7 @@
 // is available to the exclusion count and statewide preference table.
 #include "LiveStatewidePreferences.h"
 #include "LiveSourceSeatTcp.h"
+#include "LiveDistrictTppLearning.h"
 
 namespace LiveFpTpp {
 using LiveStatewidePreferences::Category;
@@ -24,6 +25,7 @@ struct District {
 	double transferOddsMultiplier = 1.; // Election and regional preference evidence. One leaves the draw unchanged.
 	CountedBatch localTransfers; // Matched district donors, and how many preferred Labor.
 	std::optional<LiveSourceSeatTcp::Curve> sourceArea = std::nullopt;
+	Shares districtFlowOdds; // Multipliers for unresolved named-party preferences learned from final district totals.
 };
 
 struct BoothOrigins {
@@ -279,7 +281,8 @@ inline Shares countedTransfers(Category const& measured, Shares const& rates, Sh
 // Summing changes from the prior preserves an exactly unchanged draw without
 // a special election-wide switch for the first reporting booth.
 inline std::optional<Result> project(District const& district, Shares const& prior, double priorTpp,
-	Shares const& current, Shares rates, double turnout, double laborVotes, double coalitionVotes) {
+	Shares const& current, Shares rates, double turnout, double laborVotes, double coalitionVotes,
+	LiveDistrictTppLearning::Observation* comparison = nullptr) {
 	if (!(turnout > 0) || laborVotes < 0 || coalitionVotes < 0) return {};
 	double counted = laborVotes + coalitionVotes;
 	turnout = std::max(turnout,counted);
@@ -301,7 +304,10 @@ inline std::optional<Result> project(District const& district, Shares const& pri
 	Shares outstandingRates;
 	for (auto const& [party,rate] : rates) {
 		double broad = changedOdds(rate,district.transferOddsMultiplier);
-		outstandingRates[party] = std::clamp(broad+votesFor(district.rateChange,party),0.,1.);
+		double estimated = std::clamp(broad+votesFor(district.rateChange,party),0.,1.);
+		if (auto found = district.districtFlowOdds.find(party); found != district.districtFlowOdds.end())
+			estimated = changedOdds(estimated,found->second);
+		outstandingRates[party] = estimated;
 	}
 	double const localOdds = counted < turnout ? localOddsMultiplier(district.localTransfers,outstandingRates) : 1.;
 	for (auto const& [party,n] : population) {
@@ -315,9 +321,13 @@ inline std::optional<Result> project(District const& district, Shares const& pri
 		// comparison uses the broad and party-specific adjustments already
 		// included in outstandingRates, so it adds only the residual change.
 		double broadRate = changedOdds(rate,district.transferOddsMultiplier);
+		// Include the part supplied by completed districts in the accounting
+		// of why TPP moved. Matched booth evidence has its own contribution.
+		double const fromBooths = std::clamp(broadRate+votesFor(district.rateChange,party),0.,1.);
+		double const fromFinalDistricts = outstandingRates.at(party)-fromBooths;
 		double revised = changedOdds(outstandingRates.at(party),localOdds);
 		measuredDifference -= used*rate;
-		broadDifference += outstanding*(broadRate-rate);
+		broadDifference += outstanding*(broadRate-rate+fromFinalDistricts);
 		learnedDifference += outstanding*(revised-rate);
 		double toLabor = party == 0 ? n : party == 1 ? 0. : votesFor(first,party)+outstanding*revised;
 		result.sources[party] = {toLabor,n};
@@ -355,6 +365,21 @@ inline std::optional<Result> project(District const& district, Shares const& pri
 		}
 	}
 	if (counted == turnout) result.laborPercent = 100*laborVotes/turnout;
+	if (comparison) {
+		// Reconstruct only the unresolved transfers at their final projected
+		// rates, including measured local flow and any source-area adjustment.
+		// The official district count has played no part in this prediction.
+		for (auto const& [party,source] : result.sources) {
+			if (party == 0 || party == 1) continue;
+			comparison->donors += source.donors;
+			double const missing = source.donors-covered->at(party);
+			if (missing <= 0) continue;
+			double const p = std::clamp((source.first-votesFor(first,party))/missing,0.,1.);
+			comparison->missing += missing;
+			comparison->expected += missing*p;
+			comparison->sensitivity[party] = missing*p*(1.-p);
+		}
+	}
 	return result;
 }
 }

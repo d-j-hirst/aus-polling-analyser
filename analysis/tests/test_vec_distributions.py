@@ -123,6 +123,42 @@ class VecDistributionTests(unittest.TestCase):
                 vec.publish_official_results(archive, 2026, rebuild=True)
                 self.assertEqual(path.read_bytes(), before)
 
+    def test_separate_tpp_needs_a_matching_final_distribution_at_the_replay_date(self):
+        def overview(first, second, heading='Two-party-preferred vote', candidate='C'):
+            return (f'<h1>Example District</h1><h2>{heading}</h2><table><tr><th>Candidate</th><th>Party</th>'
+                    '<th>Preferences</th><th>% preferred votes</th></tr>'
+                    f'<tr><td>B</td><td>The Nationals</td><td>{first}</td><td></td></tr>'
+                    f'<tr><td>{candidate}</td><td>Australian Labor Party</td><td>{second}</td><td></td></tr>'
+                    '</table>').encode()
+        with TemporaryDirectory() as temp:
+            archive = vec.Archive(Path(temp))
+            with closing(archive.db):
+                def observe(role, body):
+                    url = vec.SITE + '/results/' + role
+                    archive.record(url, 'Example', role, SimpleNamespace(url=url, status_code=200,
+                                   content=body, headers={'Content-Type':'text/html'}), None)
+                    vec.publish_official_results(archive, 2026)
+                    path = archive.folder/'official-district-results.json'
+                    if path.exists():
+                        return json.loads(path.read_bytes())['districts']['Example'][-1]['result']
+                self.assertIsNone(observe('district', overview(7,4)))
+                partial = observe('distribution',table(False))
+                self.assertNotIn('tpp',partial)
+                result = observe('distribution',table())
+                self.assertEqual(result['tcp'], {'A':5,'B':6})
+                self.assertEqual(result['tpp'], {'B':7,'C':4})
+                for invalid in [overview(0,0), overview(7,3), overview(7,5), overview(10,1),
+                                overview(7,4,'Two candidate preferred results'), overview(7,4,candidate='D'),
+                                overview(7,'-')]:
+                    result = observe('district',invalid)
+                    self.assertNotIn('tpp',result)
+                    self.assertEqual(result['tcp'], {'A':5,'B':6})
+                self.assertEqual(observe('district',overview(8,3))['tpp'], {'B':8,'C':3})
+                path = archive.folder/'official-district-results.json'
+                before = path.read_bytes()
+                vec.publish_official_results(archive, 2026, rebuild=True)
+                self.assertEqual(path.read_bytes(),before)
+
     def test_only_explicit_completed_recheck_closes_fp(self):
         page = b"""<h1>Example District</h1><div><h2>First preference results</h2>
             <p class="results-description">We have finished rechecking the votes.</p>

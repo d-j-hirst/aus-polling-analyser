@@ -10,10 +10,10 @@ import re
 from urllib.parse import urlsplit
 
 from vec_2026_feed import write_complete
-from vec_distribution_reader import read_distribution, UnrecognisedDistribution
+from vec_distribution_reader import district_page, distribution_from_page, reported_tpp, UnrecognisedDistribution
 
 
-FORECAST_READER = 'published-piles-4'
+FORECAST_READER = 'published-piles-5'
 
 
 def forecast_facts(result):
@@ -118,6 +118,7 @@ def publish_official_results(archive, year, rebuild=False):
             ('district','probe','distribution','attachment') ORDER BY r.id""").fetchall()
         for row in rows:
             facts = None
+            tpp = None
             # A district's new page can also link to an older election's
             # results. Dates in a VEC /results/ path identify that publication,
             # whereas the collector's archive year identifies the target.
@@ -126,11 +127,15 @@ def publish_official_results(archive, year, rebuild=False):
             if row['hash'] and (not dated or int(dated[1]) == year):
                 body = gzip.decompress(archive.raw(row['hash']).read_bytes())
                 try:
-                    facts = forecast_facts(read_distribution(body, row['district'], row['mime']))
+                    page = district_page(body, row['district'], row['mime'])
+                    if row['role'] == 'district':
+                        tpp = reported_tpp(page)
+                    facts = forecast_facts(distribution_from_page(page, row['district']))
                 except UnrecognisedDistribution as issue:
                     if issue.opening is not None:
                         facts = forecast_facts(issue.opening)
-            db.execute('INSERT INTO forecast_facts VALUES (?,?)', (row['id'], json.dumps(facts, sort_keys=True)))
+            observation = {'distribution': facts, 'tpp': tpp}
+            db.execute('INSERT INTO forecast_facts VALUES (?,?)', (row['id'], json.dumps(observation, sort_keys=True)))
     path = archive.folder / 'official-district-results.json'
     revision = str(db.execute('SELECT coalesce(max(revision),0) FROM forecast_facts').fetchone()[0])
     # Mark the revision delivered only after the atomic replacement succeeds.
@@ -141,15 +146,22 @@ def publish_official_results(archive, year, rebuild=False):
     if not rebuild and not path.exists() and archive.setting('forecast_empty', '') == revision:
         return
     sources, history, revised_from = {}, {}, {}
-    for row in db.execute("""SELECT id,seen,district,url,facts FROM forecast_facts JOIN revisions
+    district_tpps = {}
+    for row in db.execute("""SELECT id,seen,district,url,role,facts FROM forecast_facts JOIN revisions
             ON revision=id ORDER BY id"""):
         seat = row['district']
         pages = sources.setdefault(seat, {})
-        facts = json.loads(row['facts'])
+        observation = json.loads(row['facts'])
+        facts = observation['distribution']
+        # Only the overview publishes TPP. Its next edition may revise or
+        # withdraw that count while the detailed preference distribution stays
+        # unchanged. Keep both publication histories on their own clocks.
+        tpp_changed = False
+        if row['role'] == 'district':
+            tpp_changed = district_tpps.get(seat) != observation['tpp']
+            district_tpps[seat] = observation['tpp']
         previous = pages.get(row['url'])
-        if facts:
-            if previous and previous[1] == facts:
-                continue
+        if facts and (not previous or previous[1] != facts):
             if previous:
                 old = previous[1]
                 before, after = old.get('stages', []), facts.get('stages', [])
@@ -172,12 +184,24 @@ def publish_official_results(archive, year, rebuild=False):
                     # forward as its field shrinks.
                     facts = combined_facts({'current': (1, facts), 'earlier': (0, old)})
             pages[row['url']] = (row['id'], facts)
-        elif previous:
+        elif not facts and previous:
             del pages[row['url']]
-        else:
+        elif not tpp_changed:
             continue
         current = combined_facts({url: entry for url, entry in pages.items()
                                   if entry[0] >= revised_from.get(seat, 0)})
+        # Until every formal paper in the final distribution is accounted for
+        # in the separate TPP count, the simulator continues estimating TPP.
+        # The names remain attached so the simulator can verify affiliations
+        # against the ballot and orient the count even if Labor appears second.
+        tpp = district_tpps.get(seat)
+        if (current and current['tcp'] and tpp and tpp.keys() <= current['fp'].keys()
+                and sum(tpp.values()) == sum(current['tcp'].values())
+                and all(v >= current['fp'][name] for name, v in tpp.items())
+                and (tpp.keys() != current['tcp'].keys() or tpp == current['tcp'])):
+            current['tpp'] = tpp
+        if not current and seat not in history:
+            continue
         changes = history.setdefault(seat, [])
         if not changes or changes[-1]['result'] != current:
             changes.append({'available_at': row['seen'], 'result': current})

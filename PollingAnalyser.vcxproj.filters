@@ -852,6 +852,9 @@
     <ClInclude Include="LiveFpTpp.h">
       <Filter>Header Files\Process Objects\Live</Filter>
     </ClInclude>
+    <ClInclude Include="LiveDistrictTppLearning.h">
+      <Filter>Header Files\Process Objects\Live</Filter>
+    </ClInclude>
     <ClInclude Include="LiveMinorCategory.h">
       <Filter>Header Files\Process Objects\Live</Filter>
     </ClInclude>

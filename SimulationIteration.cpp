@@ -4162,7 +4162,8 @@ std::optional<double> SimulationIteration::projectLiveClassicTpp(int s, LiveFpTp
 		bool primaryChange = std::any_of(result->rates.begin(),result->rates.end(),[&](auto const& row) {
 			return getAt(priorFp,row.first,0.) != getAt(current,row.first,0.);
 		});
-		if (primaryChange || labor+coalition > 0 || partyRatesChanged || account.transferOddsMultiplier != 1.) {
+		if (primaryChange || labor+coalition > 0 || partyRatesChanged ||
+			account.transferOddsMultiplier != 1. || !account.districtFlowOdds.empty()) {
 			if (emergingPrincipal) result->rates[EmergingIndIndex] = result->rates.at(run.indPartyIndex);
 			saved.assign(result->rates.begin(),result->rates.end());
 		}

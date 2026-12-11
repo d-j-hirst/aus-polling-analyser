@@ -846,7 +846,7 @@ void LivePreparation::applyDistrictDistributions(std::string const& feedTime)
 	auto issues = LiveDistrictDistribution::apply(currentElection, nlohmann::json::parse(data),
 		run.getTermCode(), cutoff->time, cutoff->clockRegion);
 	if (!issues.empty()) {
-		std::string message = "Could not use the published distribution in";
+		std::string message = "Some published district count data could not be used:";
 		for (auto const& issue : issues) message += "\n" + issue;
 		run.recordWarning(SimulationRun::WarningCategory::DistrictDistribution, 0, message);
 	}

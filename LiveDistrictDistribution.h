@@ -2,6 +2,7 @@
 
 #include "ElectionData.h"
 #include "LivePartyConversion.h"
+#include <iterator>
 #include <limits>
 
 // Join the commission's district-wide distribution to the *same district's*
@@ -9,8 +10,33 @@
 // requires an unambiguous complete name and the entire FP roster, including
 // candidates on zero. Booth-level votes remain available in the feed.
 namespace LiveDistrictDistribution {
+// The district TPP table answers a separate question in a non-classic seat:
+// which major side did each voter rank higher? Check the named candidates
+// against the feed ballot and return the keys used for official district TPP
+// throughout the importer (1 Labor, 2 Coalition), irrespective of row order.
+inline std::map<int, int> reconciledTpp(std::map<int, int> const& votes,
+    Results2::Seat::FinalResult const& result, Results2::Election const& election) {
+    std::map<int, int> totals;
+    for (auto [id, count] : votes) {
+        auto party = election.parties.find(election.candidates.at(id).party);
+        if (party == election.parties.end() || count < result.fp.at(id))
+            throw std::invalid_argument("unknown party or count below first preferences");
+        auto const& code = party->second.shortCode;
+        if (code == "ALP") totals[1] = count;
+        else if (code == "LIB" || code == "LNP" || code == "NAT") totals[2] = count;
+    }
+    if (votes.size() != 2 || totals.size() != 2 || result.tcp.size() != 2)
+        throw std::invalid_argument("expected a Labor-Coalition count and a complete final distribution");
+    auto const first = result.tcp.begin();
+    auto const second = std::next(first);
+    if (std::int64_t(totals.at(1)) + totals.at(2) != std::int64_t(first->second) + second->second ||
+        (votes.contains(first->first) && votes.contains(second->first) && votes != result.tcp))
+        throw std::invalid_argument("count disagrees with the final distribution");
+    return totals;
+}
+
 inline Results2::Seat::FinalResult match(nlohmann::json const& facts,
-    std::set<int> const& roster, Results2::Election const& election) {
+    std::set<int> const& roster, Results2::Election const& election, std::string* tppIssue = nullptr) {
     std::map<std::string, int> identities;
     for (int id : roster) {
         auto key = LivePartyConversion::candidateKey(election.candidates.at(id).name);
@@ -85,6 +111,15 @@ inline Results2::Seat::FinalResult match(nlohmann::json const& facts,
             result.winner = elected;
         }
     }
+    if (facts.contains("tpp")) {
+        try {
+            result.tpp = reconciledTpp(counts(facts.at("tpp")), result, election);
+        } catch (std::invalid_argument const& error) {
+            // A problem confined to the optional table must leave the winner,
+            // final TCP and published exclusion history available.
+            if (tppIssue) *tppIssue = error.what();
+        }
+    }
     return result;
 }
 
@@ -113,7 +148,9 @@ inline std::vector<std::string> apply(Results2::Election& election, nlohmann::js
             if (!districts.contains(name)) throw std::invalid_argument("district missing from the feed");
             int id = districts.at(name);
             auto& seat = election.seats.at(id);
-            auto result = match(*latest, election.liveCandidateRosters.at(id), election);
+            std::string tppIssue;
+            auto result = match(*latest, election.liveCandidateRosters.at(id), election, &tppIssue);
+            if (!tppIssue.empty()) issues.push_back(name + ": separate TPP ignored: " + tppIssue);
             if (result.tcp.empty()) seat.distributionInProgress = std::move(result);
             else seat.finalResult = std::move(result);
         } catch (std::exception const& error) {

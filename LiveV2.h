@@ -9,6 +9,7 @@
 #include "LiveFederalDeclarations.h"
 #include "LiveEstimatedTpp.h"
 #include "LiveTppComposition.h"
+#include "LiveDistrictTppLearning.h"
 #include "LiveCoalitionTcp.h"
 #include "LivePartyConversion.h"
 #include "LiveHistoricalPreferences.h"
@@ -754,8 +755,11 @@ private:
   std::shared_ptr<std::vector<LiveTppIntegration::Observation> const> tppReceivedObservations;
   std::shared_ptr<LiveTppComposition::Extension const> tppPriorExtension;
   std::shared_ptr<LivePartyConversion::Calibration const> tppTransferCalibration;
-  std::shared_ptr<std::map<int,LiveFpTpp::District> const> classicPreferenceAccounts;
+  struct ClassicAccounts;
+  std::shared_ptr<ClassicAccounts const> classicPreferenceAccounts;
   void prepareClassicPreferenceAccounts();
+  std::optional<LiveDistrictTppLearning::Observation> finalTppComparison(int seatIndex,
+    LiveFpTpp::District const& account, std::map<int,double> const& measured) const;
   void prepareSourceSeatTcp();
   std::optional<LiveSourceSeatTcp::Curve> sourceAreaCurve(Seat const& seat, int opponent) const;
   std::shared_ptr<std::map<std::pair<int,int>,LiveSourceSeatTcp::Curve> const> sourceSeatCurves;

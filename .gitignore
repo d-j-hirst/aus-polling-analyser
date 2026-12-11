@@ -436,3 +436,5 @@ el20*.xml
 /forecasts/*/live-inputs/
 /forecasts/*/live-snapshots/
 /tmp
+# Local unpacked extension for reading VEC distributions.
+/browser_extensions/vec-distributions/

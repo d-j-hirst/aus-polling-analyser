@@ -5601,7 +5601,16 @@ void Election::prepareEstimatedTppEvidence() {
   // feed declared the TCP candidates or which source counts supplied evidence.
   for (auto& seat : seats) {
     seat.estimatedTppEvidence = {};
-    for (int booth : seat.booths) seat.estimatedTppEvidence.add(estimatedTppUnit(booth));
+    if (seat.finalResult && !seat.finalResult->tpp.empty()) {
+      // All continuing ballots now have a measured major-party preference.
+      // The district account replaces the booth-based evidence once, even
+      // when the booths themselves only report a non-classic TCP.
+      double const counted = seat.finalResult->tpp.at(0) + seat.finalResult->tpp.at(1);
+      seat.estimatedTppEvidence.expectedVotes = counted;
+      seat.estimatedTppEvidence.observedEvidenceVotes = counted;
+    } else {
+      for (int booth : seat.booths) seat.estimatedTppEvidence.add(estimatedTppUnit(booth));
+    }
     seat.estimatedTppInfluence = double(seat.estimatedTppEvidence.influence());
   }
 }

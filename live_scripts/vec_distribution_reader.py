@@ -123,15 +123,46 @@ def district_summary(soup, district):
     return result
 
 
-def read_distribution(body, district, mime='text/html', *, opening_only=False):
-    """Return the published FP, transfers and stages, or raise without inventing votes."""
+def district_page(body, district, mime):
+    """Check the page belongs to this district before reading any count from it."""
     if 'html' not in mime and not body.lstrip().startswith(b'<'):
         raise UnrecognisedDistribution(f'No distribution reader for {mime or "unknown file type"}')
     soup = BeautifulSoup(body, 'html.parser')
     heading = soup.find('h1')
     if not heading or not re.match(r'^' + re.escape(district) + r'\b', words(heading), re.I):
         raise UnrecognisedDistribution('District heading missing or belongs to a different district')
+    return soup
 
+
+def reported_tpp(soup):
+    """Read the optional Labor–Coalition table on the district overview.
+    Its candidates can differ from the final two. A zero placeholder or an
+    unfamiliar layout supplies no TPP evidence. The archive separately checks
+    these candidate counts against the distribution available at that time."""
+    tables = [t for t in soup.find_all('table')
+              if (heading := t.find_previous(['h2', 'h3', 'caption'])) is not None
+              and norm(words(heading)) == 'two-party-preferred vote']
+    if len(tables) != 1:
+        return None
+    rows = [[words(cell) for cell in row.find_all(['th', 'td'], recursive=False)]
+            for row in tables[0].find_all('tr')]
+    if (len(rows) != 3 or [norm(v) for v in rows[0]] !=
+            ['candidate', 'party', 'preferences', '% preferred votes']
+            or any(len(row) != 4 for row in rows[1:])):
+        return None
+    try:
+        counts = {name: number(count) for name, _, count, _ in rows[1:]}
+    except UnrecognisedDistribution:
+        return None
+    return counts if len(counts) == 2 and all(counts) and sum(counts.values()) else None
+
+
+def read_distribution(body, district, mime='text/html', *, opening_only=False):
+    """Return the published FP, transfers and stages, or raise without inventing votes."""
+    return distribution_from_page(district_page(body, district, mime), district, opening_only)
+
+
+def distribution_from_page(soup, district, opening_only=False):
     tables = []
     for table in soup.find_all('table'):
         rows = [[words(c) for c in row.find_all(['th', 'td'], recursive=False)]
@@ -144,7 +175,7 @@ def read_distribution(body, district, mime='text/html', *, opening_only=False):
                 rows[0] = [words(cell.find('a') or cell) for cell in cells]
             tables.append(rows)
     if not tables:
-        if 'distribution' in norm(words(heading)) and not (soup.find('main') or soup).find('table'):
+        if 'distribution' in norm(words(soup.h1)) and not (soup.find('main') or soup).find('table'):
             raise EmptyDistribution('District distribution page has no table yet')
         return district_summary(soup, district)
     if len(tables) != 1:

@@ -129,6 +129,29 @@ use the authoritative summary; booth comparisons use the original identities.
 Private analysis archives expose each qualifying seat's `final_result` with its
 `basis` and mapped `fp`, `tcp` and `tpp` vote counts.
 
+A final district TPP can also tell the forecast about preferences in other
+districts. The comparison uses the final primaries and the booth TPP already
+counted, including counts retained from an earlier pairing. For example, if
+the remaining minor-party ballots were expected to deliver 3,000 votes to
+Labor and delivered 2,000, the new evidence is that 1,000-vote shortfall.
+If the discrepancy exceeds what the remaining ballots can explain, the
+forecast still accepts the official result locally and omits it from learning.
+
+The forecast shares more of that difference with seats where the same named
+parties have preferences outstanding. Each district supplies at most one
+district's worth of evidence against a starting estimate of equal weight for
+each party. The count measures the combined flow; how much to attribute to
+each party is an estimate. Independents and grouped Others contribute to the
+local benchmark but have different candidate identities elsewhere. Counted
+votes stay fixed, and local preference counts can outweigh the shared change.
+
+Learning requires comparable accounts. The comparison needs matching final
+FP, TCP and TPP totals and a single identifiable Coalition opponent. A seat
+with both Coalition candidates can receive the adjustment on unresolved minor
+preferences in both matchups. A direct three-candidate count retains its own
+ballot calculation. Optional-preferential counts use a separate continuing-vote
+account that does not identify which donors supplied exhausted ballots.
+
 The inspected final Detailed-Light captures for federal 2013, 2016, 2019, 2022
 and 2025 all contain complete `TwoPartyPreferred` district totals and the
 `FinalResults` phase. Their early captures contain zero placeholders and then

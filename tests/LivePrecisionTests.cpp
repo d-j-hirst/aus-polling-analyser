@@ -460,6 +460,44 @@ void testTransferredArea()
     assert(result.laborPercent==48.);
 }
 
+void testCompletedDistrictPreferenceLearning()
+{
+    using namespace LiveFpTpp;
+    using LiveDistrictTppLearning::Observation;
+    using LiveDistrictTppLearning::fit;
+    Shares const fp{{0,25},{1,35},{2,10},{4,30}}, priors{{2,.8},{4,.3}};
+    District seat;
+    // The first half of this district already supplied a booth TPP. It was
+    // 10 votes worse for Labor than its FP mix predicted. Only the other
+    // half can supply genuinely new information when the final TPP appears.
+    seat.covered = {{0,125},{1,175},{2,50},{4,150}};
+    Observation sample;
+    auto const before = project(seat,fp,42.,fp,priors,1000,200,300,&sample).value();
+    assert(std::abs(before.laborPercent-41.)<1e-8);
+    assert(sample.donors==400 && sample.missing==200 && std::abs(sample.expected-85)<1e-7);
+    assert(fit({sample}).empty());
+    sample.surprise=-20;
+    auto const one=fit({sample});
+    assert(one.at(4)<one.at(2) && one.at(2)<0);
+    auto two=fit({sample,sample});
+    assert(two.at(4)<one.at(4) && two.at(4)>2*one.at(4));
+    auto opposite=sample;
+    opposite.surprise=20;
+    assert(fit({sample,opposite}).empty());
+    auto invalid=sample;
+    invalid.surprise=-90; // More of a decline than every unmeasured Labor transfer combined.
+    assert(fit({invalid,sample})==one);
+    for (auto [p,shift] : one) seat.districtFlowOdds[p]=std::exp(shift);
+    auto peer=project(seat,fp,42.,fp,priors,1000,200,300).value();
+    assert(peer.laborPercent<before.laborPercent && peer.rates.at(4)<before.rates.at(4));
+    assert(project(seat,fp,42.,fp,priors,1000,400,600)->laborPercent==40.);
+    // With no shared source on the ballot the change has no electoral effect.
+    Shares other{{0,25},{1,35},{9,40}}, otherRates{{9,.425}};
+    District unrelated;
+    unrelated.districtFlowOdds=seat.districtFlowOdds;
+    assert(std::abs(project(unrelated,other,42.,other,otherRates,1000,0,0)->laborPercent-42.)<1e-8);
+}
+
 void testAnonymousLiveFpAllocation()
 {
     using Shares = std::map<int,double>;
@@ -646,6 +684,7 @@ int main()
 {
     testCategoryReversion();
     testAnonymousLiveFpAllocation();
+    testCompletedDistrictPreferenceLearning();
     testJointHistoricalSupport();
     testSplitOrdinaryUpdate();
     testCategorySpecificFpFit();
