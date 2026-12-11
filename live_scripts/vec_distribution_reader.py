@@ -123,22 +123,27 @@ def district_summary(soup, district):
     return result
 
 
+def has_district_heading(soup, district):
+    heading = soup.find('h1')
+    return heading is not None and re.match(r'^' + re.escape(district) + r'\b', words(heading), re.I) is not None
+
+
 def district_page(body, district, mime):
     """Check the page belongs to this district before reading any count from it."""
     if 'html' not in mime and not body.lstrip().startswith(b'<'):
         raise UnrecognisedDistribution(f'No distribution reader for {mime or "unknown file type"}')
     soup = BeautifulSoup(body, 'html.parser')
-    heading = soup.find('h1')
-    if not heading or not re.match(r'^' + re.escape(district) + r'\b', words(heading), re.I):
+    if not has_district_heading(soup, district):
         raise UnrecognisedDistribution('District heading missing or belongs to a different district')
     return soup
 
 
-def reported_tpp(soup):
+def reported_tpp(soup, *, include_zero=False):
     """Read the optional Labor–Coalition table on the district overview.
     Its candidates can differ from the final two. A zero placeholder or an
-    unfamiliar layout supplies no TPP evidence. The archive separately checks
-    these candidate counts against the distribution available at that time."""
+    unfamiliar layout supplies no TPP evidence. The watcher can request explicit
+    zeros to distinguish a count reset from a missing or unreadable table.
+    The archive separately checks the counts against the distribution available at that time."""
     tables = [t for t in soup.find_all('table')
               if (heading := t.find_previous(['h2', 'h3', 'caption'])) is not None
               and norm(words(heading)) == 'two-party-preferred vote']
@@ -154,7 +159,7 @@ def reported_tpp(soup):
         counts = {name: number(count) for name, _, count, _ in rows[1:]}
     except UnrecognisedDistribution:
         return None
-    return counts if len(counts) == 2 and all(counts) and sum(counts.values()) else None
+    return counts if len(counts) == 2 and all(counts) and (include_zero or sum(counts.values())) else None
 
 
 def read_distribution(body, district, mime='text/html', *, opening_only=False):

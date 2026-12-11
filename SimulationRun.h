@@ -255,6 +255,7 @@ public:
 		double broadPreference = 0; // Election and region component already included in learned.
 	};
 	auto const& getClassicTppSummaries() const { return classicTppSummaries; }
+	ExclusionTransfers::Estimate const* exclusionTransfers() const { return learnedExclusions.get(); }
 	auto const& getDistributionProjections() const { return distributionProjections; }
 	// Average conditional Labor TCP across every draw containing both partners,
 	// even if one seldom survives exclusion. Pair order is Liberal, National.
@@ -341,6 +342,8 @@ private:
 	// Workers sample privately and merge one observation per successful
 	// district result under the existing simulation recording mutex.
 	std::optional<PreferenceModel::Model> preferenceModel;
+	std::shared_ptr<ExclusionTransfers::Estimate const> learnedExclusions;
+	void prepareExclusionTransfers();
 	std::vector<PreferenceModel::Summary> preferenceCountSummaries;
 	std::vector<ClassicTppSummary> classicTppSummaries;
 	std::map<int,std::map<std::vector<int>,PublishedPiles::RoundAverage>> distributionProjections;

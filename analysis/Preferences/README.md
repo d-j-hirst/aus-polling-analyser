@@ -775,3 +775,52 @@ published candidate totals when they are usable.
 
 Source estimates with limited precedent include modelling assumptions and
 carry broad uncertainty when estimating exclusions and final margins.
+
+### Learning from completed distributions
+
+The live ranked forecast uses completed compulsory-preference distributions to
+estimate how the original voters for each party rank the remaining candidates.
+If One Nation started with 500 ballots, inherited 10, and then transferred 480
+to Liberal, between 470 and 480 of those transfers came from its original
+voters. Following the papers through subsequent exclusions can narrow the
+range further. Transfers with missing intervening rounds carry weight only
+where the published stages identify how the ballots moved.
+
+Each forecast uses the latest available distribution for each district at its
+evidence cutoff. A revision replaces the earlier account. The forecast compares
+the possible splits with the district's existing estimated flows, including
+counted TCP evidence where available. A common change in the odds is estimated
+for each source party and pair of recipients. A candidate with 1,000 original
+votes contributes half a district's weight. Two district-equivalents favour
+retaining the prior estimate when evidence is sparse. These weights are modelling
+choices. In a measured district the common adjustment is limited to the range
+its own count allows. Parties displayed together as Others contribute according
+to their local FP votes, and independents are identified individually.
+
+The adjustments change the ranking of parties on simulated ballots.
+Variation in the underlying preference draws continues, and published local
+piles, finalists and final TCP results take precedence. Optional-preferential
+counts would also need comparable information about exhausted ballots.
+
+When the same party is excluded in fourth place with the same three named
+parties remaining in at least two districts, the model also uses the observed
+three-way split. It first estimates what those transfers would look like with
+its two-party preferences and any separately shared three-candidate count.
+Districts that supplied such a shared count do not supply a second observation
+from their completed distribution. Each measured district borrows only from
+other districts for this additional three-way estimate.
+
+The count identifies the destinations of the whole excluded pile. A party
+that received many ballots in earlier rounds therefore supplies less precise
+evidence about the choices of its original voters. The forecast fits within
+these bounds using the same district weights as above. In each draw it moves
+ballots between ranking orders in equal, offsetting amounts. For example,
+more voters can choose Labor while Liberal and One Nation are both standing
+while preserving the proportion of voters preferring Labor to Liberal when
+those two face each other. The adjustment is limited by the available ballots.
+The fitted change is common across draws. The local FP mix and the rankings
+to which it is applied continue to vary.
+
+District-specific starting preference flows, including those for Victorian
+Socialists, apply when the forecast converts booth primaries to an expected
+TCP even if no historical booth-level flow measurements are available.

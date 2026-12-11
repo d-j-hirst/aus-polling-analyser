@@ -8,6 +8,7 @@
 #include "General.h"
 #include "LivePreparationBridge.h"
 #include "LiveRunExport.h"
+#include "ThreeWayExclusionLearning.h"
 #include "Log.h"
 #include "MajorPartyFpMath.h"
 #include "PollingProject.h"
@@ -310,6 +311,20 @@ bool SimulationRun::run(
 		return false;
 	}
 
+	// A revision can change or withdraw an official result. Build the shared
+	// evidence afresh before generating the scenarios for this forecast.
+	learnedExclusions.reset();
+	if (isLiveAutomatic() && liveElection && liveElection->statewidePreferenceInputs() &&
+		!liveElection->statewidePreferenceInputs()->exclusionDistricts.empty()) {
+		reportProgress("Learning preferences from completed distributions...");
+		try { prepareExclusionTransfers(); }
+		catch (std::exception const& error) {
+			std::string message="Could not use completed distributions for shared preference flows: ";
+			message+=error.what();
+			recordWarning(WarningCategory::StatewidePreferenceReport,0,message);
+			feedback(message);
+		}
+	}
 	// Each iteration represents one possible whole election, including seat and
 	// government outcomes. runIterations calculates groups of scenarios in parallel
 	// and waits for them to finish. A reported failure prevents an incomplete set of
@@ -923,6 +938,80 @@ bool SimulationRun::runIterations(
 std::string SimulationRun::getTermCode() const
 {
 	return yearCode + regionCode;
+}
+
+// Compare the commission's transfers with this snapshot's own unadjusted
+// estimate. A small deterministic sample of ordinary forecast draws retains
+// the district's counted TCP, FP mix, geography and other preference evidence.
+// Its median defines the reference, so an effect already visible there does
+// not get learned a second time. These draws add no outcomes to the report.
+void SimulationRun::prepareExclusionTransfers() {
+	auto const& inputs=*liveElection->statewidePreferenceInputs();
+	auto districts=inputs.exclusionDistricts;
+	using Row=LiveStatewidePreferences::Row;
+	std::map<int,std::map<Row,std::vector<double>>> samples;
+	// This is precision for the starting estimates, not electoral evidence.
+	// Spread the fixed-size sample across the same keyed draws on each snapshot.
+	const int count=std::min(128,sim.settings.numIterations);
+	for (int i=0;i<count;++i) {
+		int index=int(std::int64_t(i)*sim.settings.numIterations/count);
+		LiveStatewidePreferences::DistrictAccounts accounts;
+		SimulationIteration iteration(project,sim,*this,index);
+		iteration.runIteration(&accounts);
+		for (auto const& [seat,rows]:accounts) for (auto const& [row,total]:rows) {
+			if (total.donors<=0.) continue;
+			double rate=total.first/total.donors;
+			Row key=row;
+			if (key[1]>key[2]) { std::swap(key[1],key[2]); rate=1.-rate; }
+			samples[seat][key].push_back(rate);
+		}
+	}
+	for (auto const& account:inputs.districts) {
+		auto found=districts.find(account.index);
+		if (found==districts.end()) continue;
+		auto& district=found->second;
+		std::map<int,int> recipients;
+		for (auto const& c:district.candidates) if (c.target) ++recipients[c.source];
+		for (auto const& [a,na]:recipients) for (auto const& [b,nb]:recipients) {
+			if (a>=b || na!=1 || nb!=1) continue;
+			PreferenceModel::Pair pair{a,b};
+			auto rates=preferenceModel->referencePairRates(account.index,account.sources,pair,account.namedIndependentMatches);
+			for (auto& [source,rate]:rates) {
+				auto& distribution=samples[account.index][{source,a,b}];
+				if (distribution.empty()) continue; // A pairing without a published flow uses its ranked reference.
+				std::sort(distribution.begin(),distribution.end());
+				size_t n=distribution.size();
+				rate=std::midpoint(distribution[(n-1)/2],distribution[n/2]);
+			}
+			district.reference.emplace(pair,std::move(rates));
+		}
+	}
+	auto fit=ExclusionTransfers::estimate(districts);
+	if (!fit.changes.empty()) learnedExclusions=std::make_shared<ExclusionTransfers::Estimate const>(fit);
+	auto const* shared = liveElection->getSharedThreeWay();
+	PreferenceModel::SharedThreeWay const empty;
+	auto const& pooled = shared ? *shared : empty;
+	auto groups = ExclusionTransfers::recurringThreeWayTransfers(districts,pooled);
+	if (groups.empty()) return;
+
+	// Only fields with observed transfers need a second benchmark. A district
+	// must identify one candidate for each of the four distinct parties.
+	ExclusionTransfers::ThreeWayReferences references;
+	for (auto const& [seat, district] : districts) {
+		std::map<int,int> present;
+		for (auto const& c : district.candidates) if (c.target) ++present[c.source];
+		for (auto const& [field, observations] : groups)
+			if (present[field.first]==1 && std::ranges::all_of(field.second,[&](int p){ return present[p]==1; }))
+				references[seat].try_emplace(field);
+	}
+	for (int i=0; i<count; ++i) {
+		int index=int(std::int64_t(i)*sim.settings.numIterations/count);
+		LiveStatewidePreferences::DistrictAccounts accounts;
+		SimulationIteration iteration(project,sim,*this,index);
+		iteration.runIteration(&accounts,&references);
+	}
+	ExclusionTransfers::learnThreeWay(fit,groups,references,pooled);
+	if (!fit.threeWay.empty()) learnedExclusions=std::make_shared<ExclusionTransfers::Estimate const>(std::move(fit));
 }
 
 bool SimulationRun::isLiveAutomatic() const

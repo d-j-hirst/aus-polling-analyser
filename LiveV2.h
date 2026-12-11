@@ -1130,6 +1130,8 @@ private:
   std::map<int,nlohmann::json> rankedBoothBenchmarks(size_t seatIndex, nlohmann::json& seatJson) const;
   std::shared_ptr<std::vector<LearnedDistrict> const> learnedPreferences;
   std::shared_ptr<LiveStatewidePreferences::Election const> statewidePreferences;
+  void collectExclusionDistricts(LiveStatewidePreferences::Election& prepared,
+    Results2::Election const& previousElection, Results2::Election const& currentElection) const;
   int preferenceModelParty(int party, Seat const& seat) const;
   std::vector<PreferenceModel::Source> preferenceSources(std::map<int,double> const& counts,
     Seat const& seat, double total, bool includeZeroVoteFinalists = false) const;
@@ -1146,6 +1148,7 @@ private:
   std::shared_ptr<nlohmann::json const> preferenceLearningDiagnostic;
   std::shared_ptr<std::map<int, PreferenceModel::PreparedCountObservation> const> preferenceCountObservations;
   std::shared_ptr<PreferenceModel::SharedThreeWay const> sharedThreeWay;
+  std::set<int> sharedCountSourceDistricts;
   std::shared_ptr<nlohmann::json const> preferenceCountDiagnostic;
   std::optional<LiveData::CountProgress> countProgress;
   bool hasFinalResults = false; // Fast absent-result check in ordinary live iterations.

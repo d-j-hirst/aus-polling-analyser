@@ -36,6 +36,14 @@ def table(last_row=True):
             '</table>').encode()
 
 
+def tpp_overview(first, second, heading='Two-party-preferred vote', candidate='C'):
+    return (f'<h1>Example District</h1><h2>{heading}</h2><table><tr><th>Candidate</th><th>Party</th>'
+            '<th>Preferences</th><th>% preferred votes</th></tr>'
+            f'<tr><td>B</td><td>The Nationals</td><td>{first}</td><td></td></tr>'
+            f'<tr><td>{candidate}</td><td>Australian Labor Party</td><td>{second}</td><td></td></tr>'
+            '</table>').encode()
+
+
 class VecDistributionTests(unittest.TestCase):
     def test_current_vec_transfer_table(self):
         # The VEC prints the party below each ballot name and labels the
@@ -124,12 +132,6 @@ class VecDistributionTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), before)
 
     def test_separate_tpp_needs_a_matching_final_distribution_at_the_replay_date(self):
-        def overview(first, second, heading='Two-party-preferred vote', candidate='C'):
-            return (f'<h1>Example District</h1><h2>{heading}</h2><table><tr><th>Candidate</th><th>Party</th>'
-                    '<th>Preferences</th><th>% preferred votes</th></tr>'
-                    f'<tr><td>B</td><td>The Nationals</td><td>{first}</td><td></td></tr>'
-                    f'<tr><td>{candidate}</td><td>Australian Labor Party</td><td>{second}</td><td></td></tr>'
-                    '</table>').encode()
         with TemporaryDirectory() as temp:
             archive = vec.Archive(Path(temp))
             with closing(archive.db):
@@ -141,23 +143,62 @@ class VecDistributionTests(unittest.TestCase):
                     path = archive.folder/'official-district-results.json'
                     if path.exists():
                         return json.loads(path.read_bytes())['districts']['Example'][-1]['result']
-                self.assertIsNone(observe('district', overview(7,4)))
+                self.assertIsNone(observe('district', tpp_overview(7,4)))
                 partial = observe('distribution',table(False))
                 self.assertNotIn('tpp',partial)
                 result = observe('distribution',table())
                 self.assertEqual(result['tcp'], {'A':5,'B':6})
                 self.assertEqual(result['tpp'], {'B':7,'C':4})
-                for invalid in [overview(0,0), overview(7,3), overview(7,5), overview(10,1),
-                                overview(7,4,'Two candidate preferred results'), overview(7,4,candidate='D'),
-                                overview(7,'-')]:
+                for invalid in [tpp_overview(0,0), tpp_overview(7,3), tpp_overview(7,5), tpp_overview(10,1),
+                                tpp_overview(7,4,'Two candidate preferred results'), tpp_overview(7,4,candidate='D'),
+                                tpp_overview(7,'-')]:
                     result = observe('district',invalid)
                     self.assertNotIn('tpp',result)
                     self.assertEqual(result['tcp'], {'A':5,'B':6})
-                self.assertEqual(observe('district',overview(8,3))['tpp'], {'B':8,'C':3})
+                self.assertEqual(observe('district',tpp_overview(8,3))['tpp'], {'B':8,'C':3})
                 path = archive.folder/'official-district-results.json'
                 before = path.read_bytes()
                 vec.publish_official_results(archive, 2026, rebuild=True)
                 self.assertEqual(path.read_bytes(),before)
+
+    def test_tpp_notices_track_candidate_counts_across_restarts(self):
+        source = {'resolved': vec.INDEX[2026] + '/example', 'checked': '2026-12-11T01:00:00+00:00'}
+        with TemporaryDirectory() as folder:
+            def sweep(pages):
+                archive = vec.Archive(Path(folder))
+                with closing(archive.db), redirect_stdout(StringIO()) as console:
+                    notices = vec.Website(archive, spacing=0).notices
+                    for page in pages:
+                        notices.inspect('Example', source, page)
+                return [line.split(' — ')[-1] for line in console.getvalue().splitlines() if ' — TPP figures' in line]
+
+            self.assertEqual(sweep([tpp_overview(0, 0)] * 2), [])
+            first = tpp_overview(600, 400)
+            self.assertEqual(sweep([first, first]), [
+                'TPP figures available: B 600 (60.0%) and C 400 (40.0%). Total 1,000.'])
+            # Row order, page decorations, a missing table and an unparseable count cannot
+            # establish a change in votes. A candidate-level revision can preserve the total.
+            header, b, c = first.split(b'</tr>')[:3]
+            reordered = b'</tr>'.join([header, c, b, b'</table>'])
+            self.assertEqual(sweep([reordered, b'<h1>Example District</h1>', tpp_overview(600, '-'),
+                                    tpp_overview(0, 0).replace(b'Example District', b'Other District'),
+                                    first + b'<!-- update -->']), [])
+            self.assertEqual(sweep([tpp_overview(599, 401), first]), [
+                'TPP figures updated: B 599 (59.9%, -1 vote) and C 401 (40.1%, +1 vote). Total 1,000.',
+                'TPP figures updated: B 600 (60.0%, +1 vote) and C 400 (40.0%, -1 vote). Total 1,000.'])
+            self.assertEqual(sweep([tpp_overview(0, 0)] * 2), [
+                'TPP figures reset to zero (previous total 1,000).'])
+            self.assertEqual(len(sweep([first, first])), 1)
+            self.assertEqual(len([s for s in (Path(folder) / 'discoveries.log').read_text(encoding='utf-8').splitlines()
+                                  if ' — TPP figures' in s]), 5)
+
+    def test_tpp_already_populated_on_first_visit_prints_to_console(self):
+        with TemporaryDirectory() as folder:
+            archive = vec.Archive(Path(folder))
+            with closing(archive.db), redirect_stdout(StringIO()) as console:
+                source = {'resolved': vec.INDEX[2026] + '/example', 'checked': '2026-12-11T01:00:00+00:00'}
+                vec.Website(archive).notices.inspect('Example', source, tpp_overview(1, 0))
+            self.assertIn('TPP figures available: B 1 (100.0%) and C 0 (0.0%). Total 1.', console.getvalue())
 
     def test_only_explicit_completed_recheck_closes_fp(self):
         page = b"""<h1>Example District</h1><div><h2>First preference results</h2>

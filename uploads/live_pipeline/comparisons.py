@@ -252,6 +252,10 @@ def broadmeadows_socialist_alliance(analysis):
 
 
 VICTORIAN_ADJUSTMENTS = {
+    'threeWayExclusionTransfers': ('three_way_exclusion_transfers', lambda analysis:
+        analysis.get('exclusion_transfer_learning', {}).get('three_way_groups', 0) > 0),
+    'completedExclusionTransfers': ('completed_exclusion_transfers', lambda analysis:
+        analysis.get('exclusion_transfer_learning', {}).get('adjusted_districts', 0) > 0),
     'sharedThreeCandidateCounts': ('shared_victorian_three_counts', shared_victorian_three_counts),
     'broadmeadowsSocialistAlliance': ('broadmeadows_socialist_alliance', broadmeadows_socialist_alliance),
 }

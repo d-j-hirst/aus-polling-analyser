@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoalitionPreference.h"
+#include "ExclusionTransfers.h"
 #include "IndependentCandidacy.h"
 #include "PublishedPiles.h"
 
@@ -257,6 +258,7 @@ public:
 		bool central = false;
 		bool sharedOnly = false;
 		bool averageHistoricalComposition = false; // A statewide report integrates out a local historical pile's unknown origin.
+		ExclusionTransfers::Estimate const* exclusions = nullptr; // Only the live draw carries this snapshot's evidence.
 	};
 
 	ElectionDraw drawElection(std::uint64_t seed) const;
@@ -285,7 +287,8 @@ public:
 	// including districts where they rarely meet. Use the same ballot rankings
 	// for every requested pair, with only the election-wide preference draw varying.
 	std::map<Pair, Shares> sharedPairRates(int district, std::span<Source const> sources,
-		std::span<Pair const> pairs, ElectionDraw election, bool namedIndependentMatches) const;
+		std::span<Pair const> pairs, ElectionDraw election, bool namedIndependentMatches,
+		std::map<ExclusionTransfers::ThreeWayField,ExclusionTransfers::ThreeWayReference>* threeWay = nullptr) const;
 	District::NamedIncumbent const* incumbentForPairHistory(int district) const;
 	bool learnsPair(Pair pair) const;
 	SensitivityTests const& sensitivityTests(int district) const;

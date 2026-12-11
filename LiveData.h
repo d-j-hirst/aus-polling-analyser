@@ -217,6 +217,21 @@ struct FinalSeatResult {
 	std::shared_ptr<PublishedPiles::District const> distribution{};
 };
 
+// A preference sample identifies whose first-preference papers were distributed.
+// Before official FP figures arrive, the live projection supplies that breakdown.
+// Once they arrive, use the opening count for each person on the official ballot.
+// The seat's display totals can already have folded a named independent into
+// Others. Their papers still belong to that independent when interpreting the sample.
+// Older results without a candidate roster retain the breakdown the provider supplied.
+inline std::map<int,double> preferenceSourcePrimaries(std::map<int,double> const& projected,
+	std::optional<FinalSeatResult> const& official) {
+	if (!official || !official->distribution) return projected;
+	std::map<int,double> votes;
+	for (auto const& candidate : official->distribution->candidates)
+		votes[candidate.feed] += candidate.votes;
+	return votes;
+}
+
 // Final seat sizes used ONLY when aggregating already-calculated live shares.
 // FP is formal ballots; TPP is continuing ballots after any exhaustion. A
 // scenario returns its own drawn totals and a prepared provider returns means.

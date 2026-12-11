@@ -1,8 +1,10 @@
 // Verify the portable preference comparison with the actual Victorian
 // parameter file and districts whose vote arithmetic can be checked.
 #include "../PreferenceModel.h"
+#include "../LiveData.h"
 #include "../LivePreferenceLearning.h"
 #include "../LiveStatewidePreferences.h"
+#include "../ThreeWayExclusionLearning.h"
 #include "../LiveFpTpp.h"
 #include "../LiveMinorCategory.h"
 #include "../json.h"
@@ -1490,6 +1492,61 @@ void checkSharedThreeCandidateEvidence()
 	assert(!model->addThreeWayEvidence(shared,2,sample,ballot,.55,true));
 }
 
+void checkIvanhoeSharedCountAfterDistribution()
+{
+	// The VEC's December 2 sample distinguishes both independents in Ivanhoe.
+	// The December 11 final seat summary displays Bergman and Casonato together,
+	// but the official roster still gives their separate first preferences.
+	constexpr int Bergman = LiveData::IndependentPartyIdOffset + 23284, Casonato = 9, Socialists = 8;
+	auto roster = std::make_shared<PublishedPiles::District>();
+	roster->candidates = {
+		{22218,Greens,Greens,Greens,Greens,8494,"Crawley"},
+		{22324,Independent,Independent,Independent,Independent,2418,"Kennedy"},
+		{22378,Socialists,Socialists,Socialists,Socialists,2601,"Milne"},
+		{22516,Labor,Labor,Labor,Labor,9206,"Carbines"},
+		{22640,Liberal,Liberal,Liberal,Liberal,15622,"Lopez Rios"},
+		{22779,OneNation,OneNation,OneNation,OneNation,4571,"Hutchinson"},
+		{22887,Others,Casonato,-3,-3,483,"Casonato"},
+		{23284,Others,Bergman,-2,-2,237,"Bergman"}};
+	Shares const byFeed{{Labor,9206},{Liberal,15622},{Greens,8494},{Independent,2418},
+		{OneNation,4571},{Socialists,2601},{Casonato,483},{Bergman,237}};
+	auto display = byFeed;
+	display.erase(Casonato);
+	display.erase(Bergman);
+	display[Others] = 720;
+	LiveData::FinalSeatResult official{};
+	official.fp = display;
+	assert(LiveData::preferenceSourcePrimaries(byFeed,{}) == byFeed);
+	assert(LiveData::preferenceSourcePrimaries(display,official) == display); // No roster on an older result.
+	official.distribution = roster;
+	assert(LiveData::preferenceSourcePrimaries(display,official) == byFeed); // Opening FP only.
+	official.tcp = {{Liberal,22345},{Greens,21287}};
+	official.winner = Liberal;
+	auto const finalPrimaries = LiveData::preferenceSourcePrimaries(display,official);
+	assert(finalPrimaries == byFeed);
+
+	PreparedCountObservation const sample{
+		{{Labor,1076./8470},{Liberal,3858./8470},{Greens,3536./8470}},
+		{{Independent,2134},{Socialists,2038},{OneNation,3723},{Others,380},{Bergman,195}},.01,
+		{{Labor,8989},{Liberal,17275},{Greens,10371}},{{Labor,7913},{Liberal,13417},{Greens,6835}},8470,.10};
+	auto ranking = model(false);
+	auto shareSample = [&](Shares const& primaries, SharedThreeWay& shared) {
+		std::vector<Source> sources;
+		for (auto [id,votes] : primaries) {
+			int const source = id == Casonato ? Others : id;
+			sources.push_back({source,votes/43632.,2,1.2,.5,source == Bergman});
+		}
+		return ranking.addThreeWayEvidence(shared,0,sample,sources,.4925,true);
+	};
+	SharedThreeWay pooled, opening, finished;
+	assert(!shareSample(display,pooled) && pooled.empty());
+	assert(shareSample(byFeed,opening) && shareSample(finalPrimaries,finished));
+	auto const trio = std::array{Labor,Liberal,Greens};
+	assert(opening.at(trio).weight == finished.at(trio).weight);
+	assert(opening.at(trio).towardsMajor == finished.at(trio).towardsMajor);
+	assert(opening.at(trio).towardsThird == finished.at(trio).towardsThird);
+}
+
 void checkJointThreeCandidateExtraFinalist()
 {
 	constexpr int CentreAlliance = 5;
@@ -2493,8 +2550,120 @@ void checkPublishedHoldings()
 	}
 }
 
+// Follow an original 100-paper donor through an exclusion where it has
+// inherited 10 papers from another candidate. The same official district
+// is first published, repeated, corrected and withdrawn.
+void checkCompletedTransferRevisions()
+{
+	using namespace ExclusionTransfers;
+	ExclusionTransfers::District donor;
+	donor.candidates = {{10,0,500,"Labor",true}, {20,1,600,"Liberal",true},
+		{30,3,100,"Donor",false}, {40,-1,40,"Minor",false}, {50,2,300,"Third",true}};
+	donor.reference[{0,1}][3] = .5;
+	ExclusionTransfers::District recipient = donor;
+	donor.stages = {{510,620,110,-1,300}, {520,700,-1,-1,320}, {780,760,-1,-1,-1}};
+	auto interval = [](ExclusionTransfers::District const& seat) {
+		for (auto const& bound : bounds(seat))
+			if (bound.candidate == 30 && bound.pair == ExclusionTransfers::Pair{0,1})
+				return std::pair{bound.lower,bound.upper};
+		throw std::logic_error("Missing original donor interval.");
+	};
+	// At most 30 of the 100 original ballots could have reached Labor (10
+	// direct and up to 20 through Third). The ten inherited papers could
+	// account for all of the direct Labor transfers.
+	auto [low,high] = interval(donor);
+	assert(close(low,0.) && close(high,.30));
+	std::map<int,ExclusionTransfers::District> latest{{1,donor},{2,recipient}};
+	auto borrowed = [](auto const& fit) { return fit.classic(2,3,{0,1},.5); };
+	auto original = estimate(latest);
+	assert(original.districts == 1 && borrowed(original) < .5);
+	latest.at(2).candidates.at(2).votes = 0;
+	assert(close(borrowed(estimate(latest)),borrowed(original)));
+	auto nearLimit = recipient;
+	nearLimit.stages = {{510,620,110,-1,300},{560,650,-1,-1,330},{725,815,-1,-1,-1}};
+	latest[3] = nearLimit;
+	auto withWideLocalBounds = estimate(latest);
+	// This district allowed roughly 40–80% to Labor. A peer-supported
+	// estimate inside that range should also be used in the measured seat.
+	assert(close(withWideLocalBounds.classic(3,3,{0,1},.5),borrowed(withWideLocalBounds)));
+	latest.erase(3);
+	latest[1].stages.push_back(donor.stages.back());
+	assert(close(borrowed(estimate(latest)),borrowed(original)));
+
+	donor.stages[1] = {600,620,-1,-1,320};
+	donor.stages[2] = {920,620,-1,-1,-1};
+	latest[1] = donor;
+	auto corrected = estimate(latest);
+	assert(corrected.districts == 1 && borrowed(corrected) > .5);
+	assert(close(borrowed(corrected),borrowed(estimate({{1,donor},{2,recipient}}))));
+	// A final total alone skips two exclusions. It supplies the seat result
+	// but no attributable source transfer, even if earlier versions did.
+	latest[1].stages = {donor.stages.back()};
+	assert(estimate(latest).districts == 0 && close(borrowed(estimate(latest)),.5));
+}
+
+void checkFourthPlaceTransfers()
+{
+	using namespace ExclusionTransfers;
+	ExclusionTransfers::District official;
+	official.candidates = {{10,0,500,"ALP",true}, {20,1,600,"LIB",true}, {30,4,300,"ON",true},
+		{40,2,100,"GRN",true}, {50,-1,20,"Other",false}};
+	official.stages = {{500,600,300,120,-1},{595,620,305,-1,-1},{750,770,-1,-1,-1}};
+	std::map<int,ExclusionTransfers::District> seats{{0,official},{1,official},{2,official}};
+	seats[2].stages.clear();
+	ThreeWayField field{Greens,{Labor,Liberal,OneNation}};
+	auto original = recurringThreeWayTransfers(seats,{});
+	auto const& row = original.at(field).at(1);
+	assert(close(row.lower[0],.75) && close(row.upper[0],.95));
+	assert(close(row.lower[1],0.) && close(row.upper[1],.20));
+	// A repeated round supplies exactly the same evidence. Withdrawing a
+	// transfer, publishing only a final TCP, or already sharing the earlier
+	// district sample removes its eligibility for a second common estimate.
+	seats[1].stages.insert(seats[1].stages.begin()+1,official.stages.front());
+	assert(recurringThreeWayTransfers(seats,{}).at(field).size()==2);
+	seats[1].contributedSharedCount=true;
+	assert(recurringThreeWayTransfers(seats,{}).empty());
+	seats[1].contributedSharedCount=false;
+	seats[1].stages={official.stages.back()};
+	assert(recurringThreeWayTransfers(seats,{}).empty());
+	seats[1]=official;
+	seats[1].stages[1][0]--;
+	assert(recurringThreeWayTransfers(seats,{}).empty());
+
+	ThreeWayReferences references;
+	for (int s : {0,1,2}) references[s][field]={{.6,.3,.1},.72,1};
+	Estimate fit;
+	learnThreeWay(fit,original,references,{});
+	assert(fit.threeWayGroups==1 && fit.threeWay.size()==3);
+	auto predicted = [&](int seat) {
+		auto change=fit.threeWay.at(seat).at(Greens).front();
+		return tiltedSplit(references.at(seat).at(field).first,change.logMultipliers);
+	};
+	assert(predicted(2)[0]>predicted(0)[0] && predicted(0)[0]>.60);
+
+	auto ranking = model(true);
+	std::array<const Source,4> ballot{{{Labor,.35,2,2,1},{Liberal,.32,3,2,0},
+		{Greens,.18,1,2,.8},{OneNation,.15,4,2,.2}}};
+	std::array<PreferenceModel::Pair,3> pairs{{{Labor,Liberal},{Labor,OneNation},{Liberal,OneNation}}};
+	std::map<ThreeWayField,ThreeWayReference> before{{field,{}}}, after=before;
+	auto draw=ranking.drawElection(41);
+	auto previous=ranking.sharedPairRates(2,ballot,pairs,draw,true,&before);
+	draw.exclusions=&fit;
+	auto updated=ranking.sharedPairRates(2,ballot,pairs,draw,true,&after);
+	for (auto pair : pairs) for (auto [source, rate] : previous.at(pair))
+		assert(close(rate,updated.at(pair).at(source)));
+	assert(after.at(field).first[0]>before.at(field).first[0]);
+	assert(close(std::accumulate(after.at(field).first.begin(),after.at(field).first.end(),0.),1.));
+	ThreeWayMovement extreme;
+	extreme.towardsMajor[1]=1.;
+	auto constrained=withSharedCount({.90,.09,.01},.10,&extreme);
+	assert(constrained[2]==0. && close(constrained[0]+constrained[1],1.));
+}
+
 int main()
 {
+	checkFourthPlaceTransfers();
+	checkCompletedTransferRevisions();
 	checkPublishedHoldings();
 	checkGroupedDonorPreferences();
 	checkIndependentsReceivingGroupedOthers();
@@ -2532,6 +2701,7 @@ int main()
 	checkFederalPreferenceSettings();
 	checkJointThreeCandidateCount();
 	checkSharedThreeCandidateEvidence();
+	checkIvanhoeSharedCountAfterDistribution();
 	checkJointThreeCandidateExtraFinalist();
 	checkJointThreeCandidateCoalitionCount();
 	checkComparisonSummary();

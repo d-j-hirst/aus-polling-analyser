@@ -1479,6 +1479,10 @@ nlohmann::json LiveV2::Election::getDiagnosticSnapshot() const
 
 	json liveAnalysis;
 	liveAnalysis["optional_preferential"] = optionalPreferential;
+	if (auto const* evidence=run.exclusionTransfers())
+		liveAnalysis["exclusion_transfer_learning"]={{"districts",evidence->districts},
+			{"adjusted_districts",evidence->changes.size()},
+			{"three_way_groups",evidence->threeWayGroups},{"three_way_districts",evidence->threeWay.size()}};
 	liveAnalysis["tpp_integration"] = tppIntegrationDiagnostic();
 	liveAnalysis["election"] = std::move(electionJson);
 	liveAnalysis["regions"] = std::move(regions);

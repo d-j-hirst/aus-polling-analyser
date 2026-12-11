@@ -7,6 +7,7 @@
 // For a simulated classic count the table consumes the district's actual
 // allocation. Producing the table has no effect on the simulation.
 #include "LivePreferenceLearning.h"
+#include "LiveExclusionTransfers.h"
 #include "RandomGenerator.h"
 #include <algorithm>
 #include <array>
@@ -87,6 +88,9 @@ struct District {
 };
 struct Election {
 	std::vector<District> districts;
+	// Resolved commission ballots and completed stages at this snapshot's cutoff.
+	// References are filled from the ordinary, unadjusted forecast before fitting.
+	std::map<int,ExclusionTransfers::District> exclusionDistricts;
 	Shares classicReference; // Original election-wide estimates to Labor, fractions.
 	// Residual errors in converting Greens and independent FP to classic TPP.
 	// Positive means the underlying conversion overestimated Labor. The two
@@ -297,6 +301,7 @@ inline void allocateMeasured(CountedBatch const& batch, Shares const& rates,
 
 struct Totals { double first = 0, donors = 0; };
 using Accounts = std::map<Row,Totals>;
+using DistrictAccounts = std::map<int,Accounts>;
 // For a district using the FP-based classic count, these are the very same
 // ballots and Labor transfers used in that simulation draw, by original party.
 using DistrictClassicTotals = std::map<int,std::map<int,Totals>>;
@@ -358,7 +363,8 @@ inline void addContest(Contest const& contest, Shares const& sampled, std::uint6
 inline Draw estimate(Election const& inputs, PreferenceModel::Model const& model,
 	PreferenceModel::Model::ElectionDraw const& election, Shares const& classicPercent,
 	DistrictClassicTotals const& simulatedClassic = {},
-	std::span<Shares const> districtOpeningRates = {}) {
+	std::span<Shares const> districtOpeningRates = {}, DistrictAccounts* districtAccounts = nullptr,
+	ExclusionTransfers::ThreeWayReferences* threeWay = nullptr) {
 	Accounts sums;
 	auto const& roles = model.partyRoles();
 	// The TPP model has two separately measured common errors for converting
@@ -372,6 +378,9 @@ inline Draw estimate(Election const& inputs, PreferenceModel::Model const& model
 		for (size_t j = i; j < errors.size(); ++j) errors[j] += inputs.classicErrorRoot[j][i]*z;
 	}
 	for (auto const& district : inputs.districts) {
+		if (threeWay && !threeWay->contains(district.index)) continue;
+		Accounts districtSums;
+		auto& totals = districtAccounts ? districtSums : sums;
 		auto sources = district.sources;
 		auto account = simulatedClassic.find(district.index);
 		// Classic TPP uses the accepted forecast's sampled flows to Labor.
@@ -407,14 +416,14 @@ inline Draw estimate(Election const& inputs, PreferenceModel::Model const& model
 		auto sampled = model.sharedPairRates(district.index,sources,district.nonClassicPairs,election,district.namedIndependentMatches);
 		for (auto const& contest : district.contests) {
 			if (!contest.classic) {
-				addContest(contest,sampled.at(contest.pair),election.seed,sums);
+				addContest(contest,sampled.at(contest.pair),election.seed,totals);
 				continue;
 			}
 			if (account != simulatedClassic.end()) {
 				for (auto const& row : contest.rows) {
 					auto source = account->second.find(row[0]);
 					if (source == account->second.end()) continue;
-					auto& total = sums[row];
+					auto& total = totals[row];
 					total.donors += source->second.donors;
 					total.first += row[1] == roles.labor ? source->second.first :
 						source->second.donors - source->second.first;
@@ -432,8 +441,33 @@ inline Draw estimate(Election const& inputs, PreferenceModel::Model const& model
 				if (source.id == roles.independent || source.additionalIndependent)
 					classicError.emplace(source.id,errors[1]);
 			}
-			addContest(contest,rates,election.seed,sums,classicError);
+			// A simulated classic account already contains the fitted change.
+			// Only the separate counted-batch calculation needs it here.
+			if (election.exclusions)
+				for (auto& [party,rate]:rates)
+					rate=election.exclusions->classic(district.index,party,contest.pair,rate);
+			addContest(contest,rates,election.seed,totals,classicError);
+			if (threeWay) {
+				// This district lacks a simulated source account. Use exactly
+				// the same counted and outstanding classic ballots as its report,
+				// including donors for which no public graph was requested.
+				auto allSources = contest;
+				allSources.rows.clear();
+				for (auto const& source : sources)
+					if (source.id != contest.pair[0] && source.id != contest.pair[1])
+						allSources.rows.push_back({source.id,contest.pair[0],contest.pair[1]});
+				Accounts measured;
+				addContest(allSources,rates,election.seed,measured,classicError);
+				for (auto& source : sources) {
+					auto found = measured.find({source.id,contest.pair[0],contest.pair[1]});
+					if (found != measured.end() && found->second.donors>0.)
+						source.classicRate = std::clamp(found->second.first/found->second.donors,0.,1.);
+				}
+			}
 		}
+		if (threeWay) model.sharedPairRates(district.index,sources,{},election,district.namedIndependentMatches,
+			&threeWay->at(district.index));
+		if (districtAccounts) (*districtAccounts)[district.index]=std::move(districtSums);
 	}
 	Draw result;
 	for (auto const& [row,total] : sums) {

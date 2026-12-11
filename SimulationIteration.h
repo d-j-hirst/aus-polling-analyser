@@ -42,8 +42,10 @@ public:
 	// within a limit. Return the number of discarded attempts (zero if the first
 	// succeeds), so SimulationRun can monitor failures across the whole run.
 	// An unrecoverable error is passed to SimulationRun instead of a result.
-	int runIteration();
+	int runIteration(LiveStatewidePreferences::DistrictAccounts* reference = nullptr,
+		ExclusionTransfers::ThreeWayReferences* threeWay = nullptr);
 private:
+	bool collectPreferenceReference = false;
 	void capturePrecisionAudit(char const* stage);
 	nlohmann::json precisionStages;
 	void reset();

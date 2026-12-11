@@ -492,6 +492,9 @@
     <ClInclude Include="LivePreferenceCorrections.h" />
     <ClInclude Include="LivePreferenceLearning.h" />
     <ClInclude Include="LiveStatewidePreferences.h" />
+    <ClInclude Include="ExclusionTransfers.h" />
+    <ClInclude Include="LiveExclusionTransfers.h" />
+    <ClInclude Include="ThreeWayExclusionLearning.h" />
     <ClInclude Include="LiveFpTpp.h" />
     <ClInclude Include="LiveDistrictTppLearning.h" />
     <ClInclude Include="LiveMinorCategory.h" />

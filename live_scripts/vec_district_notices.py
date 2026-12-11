@@ -1,4 +1,4 @@
-"""Report new links and tables on a VEC district page, independently of result parsing."""
+"""Report district page discoveries and changes to the VEC's published TPP counts."""
 
 from collections import Counter
 import gzip
@@ -9,6 +9,7 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 from vec_2026_feed import write_complete
+from vec_distribution_reader import has_district_heading, reported_tpp
 
 
 def label(text):
@@ -37,9 +38,8 @@ def table_identity(table, heading):
     return signature, description
 
 
-def district_items(body, page_url):
+def district_items(soup, page_url):
     """Inventory even unfamiliar links and tables. Detection alone never fetches their targets."""
-    soup = BeautifulSoup(body, 'html.parser')
     main = soup.find('main') or soup
     heading = ''
     occurrences = Counter()
@@ -88,8 +88,9 @@ class DistrictNotices:
                 for row in self.db.execute("""SELECT DISTINCT district,resolved,hash FROM revisions
                                               WHERE role='district' AND status=200 AND hash IS NOT NULL"""):
                     body = gzip.decompress(archive.raw(row['hash']).read_bytes())
+                    items = district_items(BeautifulSoup(body, 'html.parser'), row['resolved'])
                     self.db.executemany('INSERT OR IGNORE INTO district_notices VALUES (?,?,?,NULL)',
-                                        ((row['district'], kind, key) for kind, key, _ in district_items(body, row['resolved'])))
+                                        ((row['district'], kind, key) for kind, key, _ in items))
             if baseline_version != '2':
                 # Existing archives already have a first visit, including
                 # districts whose first page contained no links or tables.
@@ -130,8 +131,9 @@ class DistrictNotices:
                                (district,)).fetchone()
         stamp = f"{source['checked']}  {district}"
         status = 'new' if seen else 'initial'
+        soup = BeautifulSoup(body, 'html.parser')
         entries = [(kind, key, f"{stamp} — {status} {kind}: {description}")
-                   for kind, key, description in district_items(body, source['resolved'])]
+                   for kind, key, description in district_items(soup, source['resolved'])]
         if not seen:
             # Keep the entire initial inventory available for inspection, even
             # if the district already links to an unfamiliar publication. Only
@@ -141,6 +143,41 @@ class DistrictNotices:
             entries.insert(0, ('baseline', '', f"{stamp} — first visit. Initial inventory in discoveries.log "
                                                f"(links: {counts['link']}, tables: {counts['table']})."))
         self.emit(district, entries, first_visit=not seen)
+        if has_district_heading(soup, district):
+            counts = reported_tpp(soup, include_zero=True)
+            if counts is not None:
+                self.report_tpp(district, stamp, counts)
+
+    def report_tpp(self, district, stamp, counts):
+        """Announce the first figures actually seen and later changes, including partial counts.
+
+        The forecast checks the separate distribution before using a TPP. Here the operator
+        wants to know what the VEC has published as soon as it happens. An initial pair of
+        zeros is just an empty table. Returning to zero after votes were shown is news.
+        """
+        last = self.db.execute("SELECT rowid, identity FROM district_notices WHERE district=? AND kind='tpp' "
+                               "ORDER BY rowid DESC LIMIT 1", (district,)).fetchone()
+        previous = json.loads(last['identity'])[1] if last else {}
+        total = sum(counts.values())
+        if counts == previous or (not total and not sum(previous.values())):
+            return
+        if total:
+            status = 'TPP figures updated' if sum(previous.values()) else 'TPP figures available'
+            candidates = []
+            for name, votes in counts.items():
+                change = ''
+                if name in previous:
+                    delta = votes - previous[name]
+                    unit = 'vote' if abs(delta) == 1 else 'votes'
+                    change = f', {delta:+,} {unit}'
+                candidates.append(f'{name} {votes:,} ({100 * votes / total:.1f}%{change})')
+            message = f"{status}: {' and '.join(candidates)}. Total {total:,}."
+        else:
+            message = f'TPP figures reset to zero (previous total {sum(previous.values()):,}).'
+        # Include the preceding notice ID so that a genuine revision from A to B and back
+        # to A is reported. The saved counts also identify an unchanged page after restart.
+        key = json.dumps([last['rowid'] if last else 0, counts], sort_keys=True)
+        self.emit(district, [('tpp', key, f'{stamp} — {message}')])
 
     def review(self, district, url, checked, message, *, kind='review'):
         self.emit(district, [(kind, url, f'{checked}  {message}')])

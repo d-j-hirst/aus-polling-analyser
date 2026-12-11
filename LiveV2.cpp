@@ -1110,6 +1110,13 @@ void Election::preparePreferenceCountObservations(Results2::Election const& prev
       auto const sourceSeat = std::find_if(currentElection.seats.begin(), currentElection.seats.end(),
         [&](auto const& item) { return item.second.name == districtName; });
       if (sourceSeat == currentElection.seats.end()) throw std::runtime_error("No live ballot for " + districtName + ".");
+      auto const& official = seat.finalResult ? seat.finalResult : seat.distributionInProgress;
+      std::vector<int> ballotIds;
+      if (official && official->distribution) {
+        for (auto const& candidate : official->distribution->candidates) ballotIds.push_back(candidate.id);
+      } else {
+        for (auto const& [id, votes] : sourceSeat->second.fpVotes) ballotIds.push_back(id);
+      }
       auto resolve = [&](std::string const& label, bool donor) {
         bool const independent = label.starts_with("IND:");
         if (donor && label == "OTH") return roles.others;
@@ -1119,8 +1126,7 @@ void Election::preparePreferenceCountObservations(Results2::Election const& prev
         if (!independent && (party < 0 || party == roles.independent))
           throw std::runtime_error("Use a recognised party code or IND:Full Name in " + districtName + ": " + label);
         std::optional<int> resolved;
-        for (auto const& [id, counts] : sourceSeat->second.fpVotes) {
-          (void)counts;
+        for (int id : ballotIds) {
           auto const found = currentElection.candidates.find(id);
           if (found == currentElection.candidates.end()) continue;
           int const mapped = mapPartyId(id, false, previousElection, currentElection);
@@ -1178,10 +1184,15 @@ void Election::preparePreferenceCountObservations(Results2::Election const& prev
       // source contributes only its latest eligible revision at this timestamp.
       bool sharedSample = false;
       if (count.candidateTotals.size() == 3) {
+        // Match the sampled voters to the same ranking identities before, during
+        // and after their district's distribution. Its final TCP settles the
+        // local contest, but does not replace what the sample tells other seats.
         PreferenceModel::Shares mix;
-        for (auto [id,votes] : seat.node.fpVotesProjected)
+        double total = 0.;
+        for (auto [id,votes] : LiveData::preferenceSourcePrimaries(seat.node.fpVotesProjected,official)) {
           mix[preferenceModelParty(id,seat)] += votes;
-        double const total = seat.node.totalFpVotesProjected();
+          total += votes;
+        }
         auto const& tpp = seat.node.tppVotesProjected;
         double const tppTotal = tpp.contains(roles.labor) && tpp.contains(roles.liberal)
           ? tpp.at(roles.labor) + tpp.at(roles.liberal) : 0.;
@@ -1189,6 +1200,7 @@ void Election::preparePreferenceCountObservations(Results2::Election const& prev
           auto sources = preferenceSources(mix,seat,total);
           sharedSample = model.addThreeWayEvidence(shared,district,count,sources,
             tpp.at(roles.labor)/tppTotal,seat.namedIndependentMatches);
+          if (sharedSample) sharedCountSourceDistricts.insert(district);
         }
       }
       if (!seat.finalResult) prepared.emplace(district, std::move(count));
@@ -1206,7 +1218,8 @@ void Election::preparePreferenceCountObservations(Results2::Election const& prev
         diagnostics.back()["flow_percent"][candidate] = 100 * fraction;
       logger << "Manual preference count for " << districtName << " as of " << observation.availableAt
         << " (" << observation.ballots << " redistributed ballots)"
-        << (seat.finalResult ? " superseded by the final result\n" : "\n");
+        << (seat.finalResult ? " superseded locally by the final result" : "")
+        << (sharedSample ? "; used as evidence in other districts" : "") << "\n";
     }
     preferenceCountObservations = std::make_shared<decltype(prepared) const>(std::move(prepared));
     if (!shared.empty()) sharedThreeWay = std::make_shared<decltype(shared) const>(std::move(shared));
@@ -1256,15 +1269,16 @@ std::vector<PreferenceModel::Source> Election::preferenceSources(std::map<int,do
     bool const principal = party == roles.independent && seat.secondaryIndependent.has_value();
     sources.push_back({party,votes/total,ideology,
       PreferenceModel::proximityForConsistency(consistency),std::clamp(rate,0.0,1.0),secondary,principal,seat.namedIncumbentMatches});
-    // Central preference benchmarks use the projected composition of the same
-    // residual group as the ranking ballot. Use the district mix even for a
-    // reference built from a partial booth count with unknown donor origins.
+    // Use the district's projected or officially counted composition of Others,
+    // even for a reference built from a partial booth count with unknown donors.
     if (party == roles.others && seat.groupedPreferenceDonor) {
+      auto const& official = seat.finalResult ? seat.finalResult : seat.distributionInProgress;
+      auto const sourceFp = LiveData::preferenceSourcePrimaries(seat.node.fpVotesProjected,official);
       double grouped = 0.;
-      for (auto const& [id,amount] : seat.node.fpVotesProjected)
+      for (auto const& [id,amount] : sourceFp)
         if (preferenceModelParty(id,seat) == roles.others) grouped += amount;
-      auto named = seat.node.fpVotesProjected.find(*seat.groupedPreferenceDonor);
-      if (grouped > 0. && named != seat.node.fpVotesProjected.end())
+      auto named = sourceFp.find(*seat.groupedPreferenceDonor);
+      if (grouped > 0. && named != sourceFp.end())
         sources.back().groupedDonorPrimary = sources.back().primary * std::clamp(named->second/grouped,0.,1.);
     }
   }
@@ -1501,8 +1515,9 @@ void Election::prepareStatewidePreferences(Results2::Election const& previousEle
       !run.preferenceModel->isActive() || run.preferenceModel->isLiveTrial()) return;
   auto const& roles = run.preferenceModel->partyRoles();
   auto const rows = run.preferenceModel->liveReportFlows().value_or(Report::reportRows(roles,run.regionCode == "vic"));
-  if (rows.empty()) return;
   auto prepared = std::make_shared<Report::Election>();
+  collectExclusionDistricts(*prepared,previousElection,currentElection);
+  if (rows.empty() && prepared->exclusionDistricts.empty()) return;
   for (auto const& [party,rate] : preferenceFlowMap) prepared->classicReference[party] = rate*.01;
   // The joint TPP analysis learns these two errors from matched FP/TPP
   // counts. Convert its standardised errors to fractions of each party's
@@ -1529,6 +1544,65 @@ void Election::prepareStatewidePreferences(Results2::Election const& previousEle
     addStatewidePreferenceDistrict(*prepared,s,rosters[seats[s].name],rows,previousElection,currentElection,history);
   }
   if (!prepared->districts.empty()) statewidePreferences = std::move(prepared);
+}
+
+// The official-result reader has already selected one revision per district at
+// this forecast's evidence cutoff. Use its completed rounds in candidate order.
+// An overview that gives only the final pair has no identifiable intermediate
+// transfers. The original commission affiliation, even for parties displayed
+// together as Others, determines which districts can borrow from each other.
+void Election::collectExclusionDistricts(LiveStatewidePreferences::Election& prepared,
+  Results2::Election const& previousElection, Results2::Election const& currentElection) const {
+  bool const any=std::ranges::any_of(seats,[](Seat const& seat) {
+    auto const& final=seat.finalResult;
+    return final && !final->tcp.empty() && final->distribution &&
+      (!final->distribution->stages.empty() || final->distribution->candidates.size() == 3);
+  });
+  if (!any) return;
+  std::map<std::string,Seat const*> byName;
+  for (auto const& seat:seats) byName.emplace(seat.name,&seat);
+  auto const& roles=run.preferenceModel->partyRoles();
+  for (auto const& [id,raw]:currentElection.seats) {
+    auto found=byName.find(raw.name);
+    if (found==byName.end()) continue;
+    auto const& seat=*found->second;
+    int const index=project.seats().indexByName(raw.name);
+    auto& district=prepared.exclusionDistricts[index];
+    district.contributedSharedCount = sharedCountSourceDistricts.contains(index);
+    std::set<int> present;
+    auto add=[&](int candidate,int votes) {
+      int party=preferenceModelParty(publishedPreferenceParty(candidate,previousElection,currentElection),seat);
+      bool const target=party>=0 && party<project.parties().count() && party!=roles.independent;
+      std::string affiliation="candidate/"+std::to_string(id)+"/"+std::to_string(candidate);
+      auto ec=currentElection.candidates.find(candidate);
+      if (ec!=currentElection.candidates.end() && ec->second.party!=Results2::Candidate::Independent)
+        affiliation="party/"+std::to_string(ec->second.party);
+      district.candidates.push_back({candidate,party,votes,std::move(affiliation),target});
+      present.insert(party);
+    };
+    auto const& final=seat.finalResult;
+    if (final && final->distribution && !final->tcp.empty()) {
+      auto const& official=*final->distribution;
+      std::vector<int> tcp;
+      for (auto const& c:official.candidates) {
+        add(c.id,c.votes);
+        tcp.push_back(final->tcp.contains(c.report) ? int(final->tcp.at(c.report)) : -1);
+      }
+      district.stages=official.stages;
+      district.stages.push_back(std::move(tcp));
+    } else {
+      for (auto const& [candidate,counts]:raw.fpVotes) add(candidate,raw.totalVotesFpCandidate(candidate));
+      // A district may still be waiting for its first booth when completed
+      // distributions elsewhere become available. The roster identifies a
+      // named party even when the feed does not yet give it an FP row.
+      auto roster = currentElection.liveCandidateRosters.find(id);
+      if (roster != currentElection.liveCandidateRosters.end()) {
+        for (int candidate : roster->second) if (!raw.fpVotes.contains(candidate)) add(candidate,0);
+      }
+    }
+    district.coalition=roles.national && present.contains(*roles.national) && !present.contains(roles.liberal)
+      ? *roles.national : roles.liberal;
+  }
 }
 
 // Count preparation has already assigned identities to the parties it uses.
@@ -1590,7 +1664,7 @@ void Election::addStatewidePreferenceDistrict(LiveStatewidePreferences::Election
   }
   if (total <= 0) return;
   auto const eligible = Report::eligibleContests(rows,roster,districtFp);
-  if (eligible.empty()) return;
+  if (eligible.empty() && prepared.exclusionDistricts.empty()) return;
   for (auto const& [pair,donors] : eligible) {
     // A confirmed candidate can receive preferences even when this snapshot
     // projects zero first preferences for them. Keep them on the hypothetical
@@ -1630,6 +1704,7 @@ void Election::addStatewidePreferenceDistrict(LiveStatewidePreferences::Election
       if (source.id == roles.independent) source.classicRate = returning->second;
   }
   for (int index : seat.booths) {
+    if (district.contests.empty()) break; // Only the candidate sources are needed for exclusion learning.
     auto const& booth = readBooths().at(index);
     auto const fp = mapped(booth.node.fpVotesCurrent);
     auto const tcp = mapped(booth.node.tcpVotesCurrent);
@@ -2354,8 +2429,9 @@ LivePartyConversion::History Election::readPartyConversionHistory(Results2::Elec
 
 void Election::preparePartyConversionPriors(LivePartyConversion::History const& history,
   Results2::Election const& previousElection, Results2::Election const& currentElection) {
-  if (history.records.empty()) return;
-  prepareHistoricalBoothFlows(history, previousElection);
+  // Matched historical booths and configured district priors have separate
+  // sources. A missing booth history still permits a local party prior.
+  if (!history.records.empty()) prepareHistoricalBoothFlows(history, previousElection);
   prepareDistrictPartyFlows(history, currentElection);
 }
 
@@ -2436,7 +2512,7 @@ void Election::prepareDistrictPartyFlows(LivePartyConversion::History const& his
       seat.partyPreferenceFlows[run.grnPartyIndex] = LivePartyConversion::greensFlow(
         preferenceFlowMap.at(run.grnPartyIndex)*.01, districtGreensStrength(seat, run.grnPartyIndex),
         districtGreensResidual(seat, history), history);
-    prepareReturningIndependentFlows(seat, history, currentElection);
+    if (!history.records.empty()) prepareReturningIndependentFlows(seat, history, currentElection);
     if (run.preferenceModel && run.preferenceModel->isActive()) {
       int district = project.seats().indexByName(seat.name);
       if (district >= 0)

@@ -34,6 +34,8 @@ The console and `discoveries.log` in the year's archive report each newly seen w
 
 Previously archived district pages establish what has already been seen. On the first visit to a district without an archive, the console gives one inventory summary and the log lists the initial items. Subsequent additions appear individually in both places. The watcher remembers a link by destination and a table by its HTML ID or its labels and occurrence within the page. Changes to vote totals, restarts, and previously seen items reappearing do not repeat the discovery notices.
 
+The console and log also report the first nonzero two-party-preferred (TPP) count observed in each district, including figures already present on the first sweep after upgrading. Further notices show each candidate’s revised votes and share, even when the total stays the same. A table that starts at zero produces only the table discovery notice. A published count that returns to zero gets a reset notice. These notices describe the figures on the VEC page as soon as they appear. The forecast uses them once they pass its checks against the final distribution.
+
 The console and discovery log also identify unfamiliar publications for review once per district and URL. The original bytes remain available to a new reader. To regenerate district extractions with an updated reader, stop that year's collector and run:
 
 ```powershell

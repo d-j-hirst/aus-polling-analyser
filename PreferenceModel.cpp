@@ -1883,6 +1883,129 @@ double anchoredHistoricalRate(double observed, double central, double shared, do
 	return 1.0 / (1.0 + std::exp(-adjustedLogOdds));
 }
 
+// Apply evidence about several possible pairs to one set of ballot orders.
+// Increase the weight of orders preferring the first candidate until they
+// reach the estimated fraction, then do the same for the other pairs. The
+// final comparison on each pass preserves this draw's accepted classic TPP.
+// Some requests can compete; the eight bounded passes used in the experiment
+// leave the nearest iterated fit, rather than inventing votes at each exclusion.
+static void applyExclusionContrasts(Rankings& rankings, Shares const& weights, Shares const& primaries,
+	Roles const& roles, int source, bool coalitionSlot, std::vector<ExclusionTransfers::Contrast> const& evidence) {
+	if (evidence.empty()) return;
+	int const coalition=share(primaries,roles.liberal)>0 ? roles.liberal : roles.national.value_or(roles.liberal);
+	using Contrast=ExclusionTransfers::Contrast;
+	std::vector<Contrast> changes;
+	auto rankedId=[&](int id) {return coalitionSlot && roles.national==id ? roles.liberal : id;};
+	for (auto const& observation:evidence) {
+		auto const pair=observation.pair;
+		if (pair[0]==roles.labor && (pair[1]==roles.liberal || pair[1]==roles.national)) continue;
+		if (share(primaries,pair[0])<=0 || share(primaries,pair[1])<=0) continue;
+		Pair slots{rankedId(pair[0]),rankedId(pair[1])};
+		if (slots[0]!=slots[1] && weights.contains(slots[0]) && weights.contains(slots[1]))
+			changes.push_back({slots,observation.logOdds});
+	}
+	if (changes.empty()) return;
+	int const opponent=rankedId(coalition);
+	if (source!=roles.labor && source!=coalition && share(primaries,roles.labor)>0 && share(primaries,coalition)>0 &&
+		weights.contains(roles.labor) && weights.contains(opponent)) changes.push_back({{roles.labor,opponent},0.});
+	for (auto const& change:changes) for (int id:change.pair)
+		if (position(rankings.front(),id)==rankings.front().order.size()) rankings=expandRecipient(rankings,id,weights);
+	struct Target {std::vector<bool> first; double share;};
+	std::vector<Target> targets;
+	for (auto const& change:changes) {
+		auto& target=targets.emplace_back();
+		double prior=0.;
+		for (auto const& order:rankings) {
+			bool first=position(order,change.pair[0])<position(order,change.pair[1]);
+			target.first.push_back(first);
+			if (first) prior+=order.fraction;
+		}
+		target.share=ExclusionTransfers::Estimate::move(std::clamp(prior,0.,1.),change.logOdds);
+	}
+	for (int pass=0;pass<8;++pass) {
+		double worst=0.;
+		for (auto const& target:targets) {
+			double first=0., second=0.;
+			for (size_t i=0;i<rankings.size();++i) (target.first[i]?first:second)+=rankings[i].fraction;
+			if (first<1e-12 || second<1e-12) continue;
+			worst=std::max(worst,std::abs(target.share-first));
+			double up=target.share/first, down=(1.-target.share)/second;
+			for (size_t i=0;i<rankings.size();++i) rankings[i].fraction*=target.first[i]?up:down;
+		}
+		if (worst<.0001) break; // Within 0.01 percentage points on this pass.
+	}
+}
+
+// Move a fraction of ballots with S>D>C to D>S>C, and the same fraction
+// with C>D>S to C>S>D. Only the first exchange changes who gets the vote
+// while all three stand. The exchanges cancel when S and D meet alone.
+// Swapping adjacent names also preserves every comparison with other parties.
+static double exchangeThreeWayOrders(Rankings& rankings, int from, int to, int third, double requested) {
+	std::array<double,2> available{};
+	std::array<std::vector<std::pair<size_t,size_t>>,2> eligible;
+	for (size_t i = 0; i < rankings.size(); ++i) {
+		auto const& order = rankings[i];
+		auto src = position(order,from), dest = position(order,to), other = position(order,third);
+		if (src+1 == dest && dest < other) {
+			eligible[0].emplace_back(i,src);
+			available[0] += order.fraction;
+		} else if (dest+1 == src && other < dest) {
+			eligible[1].emplace_back(i,dest);
+			available[1] += order.fraction;
+		}
+	}
+	double amount = std::min({requested, available[0], available[1]});
+	if (amount < 1e-10) return 0.;
+	for (size_t group = 0; group < eligible.size(); ++group) {
+		for (auto [i, first] : eligible[group]) {
+			auto swapped = rankings[i];
+			swapped.fraction *= std::min(1., amount / available[group]);
+			if (swapped.fraction == 0.) continue;
+			rankings[i].fraction -= swapped.fraction;
+			std::swap(swapped.order[first], swapped.order[first+1]);
+			rankings.push_back(std::move(swapped));
+		}
+	}
+	return amount;
+}
+
+// Use each fitted change on this draw's original donor rankings. A ballot
+// can only be moved as far as its existing pairwise preferences permit.
+// Separate Liberal and National candidates need distinguishable orders.
+static void applyThreeWayExclusions(Rankings& rankings, Shares const& weights, Shares const& primaries,
+	Roles const& roles, bool coalitionSlot, std::vector<ExclusionTransfers::ThreeWayChange> const& changes) {
+	if (coalitionSlot && roles.national && share(primaries,*roles.national)>0. && share(primaries,roles.liberal)>0.) return;
+	for (auto const& change : changes) {
+		auto field = change.recipients;
+		if (!std::ranges::all_of(field, [&](int id){ return share(primaries,id)>0.; })) continue;
+		for (int& party : field) if (coalitionSlot && roles.national==party) party=roles.liberal;
+		if (!std::ranges::all_of(field, [&](int id){ return weights.contains(id); })) continue;
+		for (int party : field)
+			if (position(rankings.front(),party)==rankings.front().order.size())
+				rankings=expandRecipient(rankings,party,weights);
+		ExclusionTransfers::Split current{}, needed{};
+		for (auto const& order : rankings) {
+			size_t first = 0;
+			for (size_t j=1; j<3; ++j)
+				if (position(order,field[j]) < position(order,field[first])) first=j;
+			current[first] += order.fraction;
+		}
+		double total = 0.;
+		for (size_t j=0; j<3; ++j) {
+			needed[j] = current[j]*std::exp(change.logMultipliers[j]);
+			total += needed[j];
+		}
+		for (size_t j=0; j<3; ++j) needed[j] = needed[j]/total-current[j];
+		for (size_t src=0; src<3; ++src) for (size_t dest=0; dest<3; ++dest) {
+			if (needed[src]>=-1e-8 || needed[dest]<=1e-8) continue;
+			auto moved = exchangeThreeWayOrders(rankings,field[src],field[dest],field[3-src-dest],
+				std::min(-needed[src],needed[dest]));
+			needed[src] += moved;
+			needed[dest] -= moved;
+		}
+	}
+}
+
 // Build the rankings once for the original first-preference groups. Live
 // preparation queries these same profiles at their central assumptions, while
 // the count uses a sampled set of profiles for every exclusion in a district.
@@ -2263,6 +2386,16 @@ std::vector<Model::SourceProfile> Model::buildSourceProfiles(int district,
 				rankings = insertWithReducedFlows(rankings, recipient, weights, reductions, primaries);
 		}
 		bool const usesCoalitionSlot = outsideCoalition && !explicitCoalitionPartners;
+		if (election.exclusions) applyExclusionContrasts(rankings,weights,primaries,roles,source.id,
+			usesCoalitionSlot,election.exclusions->forSource(district,source.id));
+		if (election.exclusions && source.primary > 0.) {
+			auto seat = election.exclusions->threeWay.find(district);
+			if (seat != election.exclusions->threeWay.end()) {
+				auto found = seat->second.find(source.id);
+				if (found != seat->second.end())
+					applyThreeWayExclusions(rankings,weights,primaries,roles,usesCoalitionSlot,found->second);
+			}
+		}
 		BallotRankings prepared{RankingProfile(std::move(rankings), std::move(weights)), usesCoalitionSlot};
 		if (general && historicalWeight < 1.0) {
 			general->historical = std::move(prepared);
@@ -2448,7 +2581,8 @@ Shares Model::referencePairRates(int district, std::span<Source const> sources, 
 }
 
 std::map<Pair, Shares> Model::sharedPairRates(int district, std::span<Source const> sources,
-	std::span<Pair const> pairs, ElectionDraw election, bool namedIndependentMatches) const
+	std::span<Pair const> pairs, ElectionDraw election, bool namedIndependentMatches,
+	std::map<ExclusionTransfers::ThreeWayField,ExclusionTransfers::ThreeWayReference>* threeWay) const
 {
 	// The input FP mix determines the strength of each original party and which
 	// candidates are available. A statewide estimate retains each district's
@@ -2456,7 +2590,7 @@ std::map<Pair, Shares> Model::sharedPairRates(int district, std::span<Source con
 	// tendency, so district-specific random departures take their central values.
 	election.sharedOnly = true;
 	election.averageHistoricalComposition = true;
-	if (pairs.empty()) return {};
+	if (pairs.empty() && !threeWay) return {};
 	Shares primaries;
 	for (auto const& source : sources) primaries.emplace(source.id,source.primary);
 	double const liberal = share(primaries,roles.liberal);
@@ -2464,6 +2598,20 @@ std::map<Pair, Shares> Model::sharedPairRates(int district, std::span<Source con
 	CoalitionPreference::Leakage const leakage{};
 	auto profiles = buildSourceProfiles(district,sources,primaries,leakage,0.5,liberal > 0 && national > 0,
 		true,{},election,Sensitivity::None,namedIndependentMatches);
+	// The transfer fit uses a second pass with the district's measured classic
+	// preferences and learned two-party comparisons already in the rankings.
+	// Average each original donor's three-way shares across reference draws.
+	if (threeWay) for (auto& [field, sample] : *threeWay) {
+		auto donor = std::ranges::find(profiles,field.first,&SourceProfile::id);
+		if (donor == profiles.end() || donor->primary<=0. ||
+			!std::ranges::all_of(field.second,[&](int id){ return share(primaries,id)>0.; })) continue;
+		auto single = std::span(&*donor,1);
+		auto split = allocateBallots(field.second,single,roles,.5);
+		auto pair = allocateBallots(Pair{field.second[0],field.second[1]},single,roles,.5);
+		for (size_t j=0; j<3; ++j) sample.first[j] += split[j]/donor->primary;
+		sample.firstOverSecond += pair[0]/donor->primary;
+		++sample.draws;
+	}
 	std::map<Pair,Shares> rates;
 	for (auto const& pair : pairs) {
 		auto& split = rates[pair];

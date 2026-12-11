@@ -1,4 +1,5 @@
 #pragma once
+#include "ExclusionTransfers.h"
 
 // Convert one simulated district's accepted primary vote into Labor TPP in a
 // compulsory-preference election with one Coalition finalist. Uncounted
@@ -282,13 +283,22 @@ inline Shares countedTransfers(Category const& measured, Shares const& rates, Sh
 // a special election-wide switch for the first reporting booth.
 inline std::optional<Result> project(District const& district, Shares const& prior, double priorTpp,
 	Shares const& current, Shares rates, double turnout, double laborVotes, double coalitionVotes,
-	LiveDistrictTppLearning::Observation* comparison = nullptr) {
+	LiveDistrictTppLearning::Observation* comparison = nullptr,
+	ExclusionTransfers::Estimate const* exclusions = nullptr, int seat = -1) {
 	if (!(turnout > 0) || laborVotes < 0 || coalitionVotes < 0) return {};
 	double counted = laborVotes + coalitionVotes;
 	turnout = std::max(turnout,counted);
 	rates[0] = 1.;
 	rates[1] = 0.;
 	if (!anchorRates(prior,priorTpp,rates)) return {};
+	// Completed exclusions can identify which parties supplied a measured TPP
+	// without changing the opening TPP itself. Re-anchor the adjusted source
+	// split before projecting any change from the new FP mix or counted votes.
+	if (exclusions && exclusions->changes.contains(seat)) {
+		for (auto& [party,rate]:rates)
+			rate=exclusions->classic(seat,party,{0,exclusions->coalitionOpponent.at(seat)},rate);
+		if (!anchorRates(prior,priorTpp,rates)) return {};
+	}
 	double movement = 0;
 	Shares population;
 	for (auto const& [party,rate] : rates) {

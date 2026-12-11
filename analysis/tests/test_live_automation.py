@@ -154,6 +154,31 @@ class AutomationTests(unittest.TestCase):
         self.assertFalse(comparisons.broadmeadows_socialist_alliance({'seats': [
             {'name': 'Pascoe Vale', 'grouped_preference_donor': 'Sue Bolton'}]}))
 
+        # Completed DOPs were already present in earlier forecasts. The new
+        # notice starts only when the simulator actually applies the transfers.
+        key = 'completedExclusionTransfers'
+        self.assertIsNone(worker.victorian_adjustment_time(latest, {}, key))
+        before = archive(5, ())
+        atomic(self.root/'f00000005.analysis.json.gz', {'exclusion_transfer_learning':
+               {'districts': 61, 'adjusted_districts': 0}})
+        self.assertIsNone(worker.victorian_adjustment_time(before, {}, key))
+        applied = archive(6, ())
+        applied.update(revises_forecast_id=before['forecast_id'], completed_at='2026-12-12T01:15:00')
+        put(self.root, applied)
+        atomic(self.root/'f00000006.analysis.json.gz', {'exclusion_transfer_learning':
+               {'districts': 61, 'adjusted_districts': 88}})
+        self.assertEqual(worker.victorian_adjustment_time(applied, {}, key), '2026-12-12T01:15:00+00:00')
+        following = archive(7, ())
+        self.assertEqual(worker.victorian_adjustment_time(following, {'completed_exclusion_transfers': True}, key),
+                         '2026-12-12T01:15:00+00:00')
+        three_way = 'threeWayExclusionTransfers'
+        self.assertIsNone(worker.victorian_adjustment_time(applied, {}, three_way))
+        following.update(revises_forecast_id=applied['forecast_id'], completed_at='2026-12-12T01:20:00Z')
+        put(self.root, following)
+        atomic(self.root/'f00000007.analysis.json.gz', {'exclusion_transfer_learning':
+               {'districts': 62, 'adjusted_districts': 88, 'three_way_groups': 5}})
+        self.assertEqual(worker.victorian_adjustment_time(following, {}, three_way), '2026-12-12T01:20:00+00:00')
+
     def test_widespread_fp_revisions_exclude_fresh_and_declaration_counts(self):
         from live_pipeline.rule_evidence import ordinary_revisions
         def event(old, new, category='Ordinary'):

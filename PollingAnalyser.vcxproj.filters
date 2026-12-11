@@ -849,6 +849,15 @@
     <ClInclude Include="LiveStatewidePreferences.h">
       <Filter>Header Files\Process Objects\Live</Filter>
     </ClInclude>
+    <ClInclude Include="ExclusionTransfers.h">
+      <Filter>Header Files\Process Objects\Live</Filter>
+    </ClInclude>
+    <ClInclude Include="LiveExclusionTransfers.h">
+      <Filter>Header Files\Process Objects\Live</Filter>
+    </ClInclude>
+    <ClInclude Include="ThreeWayExclusionLearning.h">
+      <Filter>Header Files\Process Objects\Live</Filter>
+    </ClInclude>
     <ClInclude Include="LiveFpTpp.h">
       <Filter>Header Files\Process Objects\Live</Filter>
     </ClInclude>

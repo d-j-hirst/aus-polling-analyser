@@ -400,8 +400,10 @@ bool SimulationIteration::hasInvalidValues(std::string const& location, bool for
 // Only a completed, valid scenario contributes vote shares and wins to the
 // forecast totals. Some calculation failures can be retried with new draws;
 // their number is returned to SimulationRun for its separate run-wide check.
-int SimulationIteration::runIteration()
+int SimulationIteration::runIteration(LiveStatewidePreferences::DistrictAccounts* reference,
+	ExclusionTransfers::ThreeWayReferences* threeWay)
 {
+	collectPreferenceReference = reference != nullptr;
 	retryCount = 0;
 	std::map<std::string, int> invalidReasons;
 	// Bound repeated attempts with MaxIterationRetries so a calculation that
@@ -532,6 +534,15 @@ int SimulationIteration::runIteration()
 				continue;
 			}
 
+			// A reference draw measures the district flows before exclusion
+			// learning. Stop here so this draw never records a winner, a seat
+			// total or an iteration in the public forecast.
+			if (reference) {
+				LiveStatewidePreferences::estimate(*run.liveElection->statewidePreferenceInputs(),
+					*run.preferenceModel,preferenceElection.value(),overallPreferenceFlow,
+					liveClassicSources,reportOpeningRates,reference,threeWay);
+				return retryCount;
+			}
 			// Use FP shares and preference transfers to determine each seat's
 			// final pair. Labor-Coalition contests use the seat's prepared TPP;
 			// other pairs use estimated transfers and relevant live TCP evidence.
@@ -692,6 +703,10 @@ void SimulationIteration::initialiseIterationSpecificCounts()
 		if (retryCount) seed = RandomGenerator::mixKey(seed, static_cast<std::uint64_t>(retryCount));
 		try {
 			preferenceElection = run.preferenceModel->drawElection(seed);
+			// The pairwise calibration starts with no learned estimate. A
+			// subsequent three-way calibration already has that pairwise fit.
+			if (liveElection)
+				preferenceElection->exclusions=run.exclusionTransfers();
 		}
 		catch (std::exception const& error) {
 			// Keep the reason so the district can use the existing count if
@@ -3885,7 +3900,7 @@ std::optional<LiveStatewidePreferences::Shares> SimulationIteration::fittedOpeni
 // primaries and the corresponding preference rates from this draw.
 void SimulationIteration::reconcileLowMajorPrimaries()
 {
-	if (run.isLiveAutomatic() && LiveStatewidePreferences::includeDraw(iterationIndex,sim.getSettings().numIterations))
+	if (run.isLiveAutomatic() && (collectPreferenceReference || LiveStatewidePreferences::includeDraw(iterationIndex,sim.getSettings().numIterations)))
 		reportOpeningRates.resize(seatFpVoteShare.size());
 	// Federal regions represent states and territories with distinct primary
 	// projections. An exchange in one state should preserve that state's total.
@@ -4148,12 +4163,14 @@ std::optional<double> SimulationIteration::projectLiveClassicTpp(int s, LiveFpTp
 		current.erase(EmergingIndIndex);
 	}
 	double const priorTpp = partyOneNewTppMargin[s]+50.;
-	auto result = LiveFpTpp::project(account,priorFp,priorTpp,current,std::move(rates),totals->tpp,labor,coalition);
+	auto const* exclusions = preferenceElection ? preferenceElection->exclusions : nullptr;
+	auto result = LiveFpTpp::project(account,priorFp,priorTpp,current,std::move(rates),totals->tpp,labor,coalition,
+		nullptr,exclusions,s);
 	if (!result) return {};
 	classicTppContributions[s] = {1,1,result->primaryChange,result->measuredChange,
 		result->learnedChange,result->broadPreferenceChange};
 	if (run.preferenceModel) {
-		if (LiveStatewidePreferences::includeDraw(iterationIndex,sim.getSettings().numIterations))
+		if (collectPreferenceReference || LiveStatewidePreferences::includeDraw(iterationIndex,sim.getSettings().numIterations))
 			liveClassicSources.emplace(s,std::move(result->sources));
 		// With an unchanged primary draw and no preference evidence, exclusions
 		// perform their ordinary initial fit, including any small IND/OTH merge.
@@ -4162,7 +4179,7 @@ std::optional<double> SimulationIteration::projectLiveClassicTpp(int s, LiveFpTp
 		bool primaryChange = std::any_of(result->rates.begin(),result->rates.end(),[&](auto const& row) {
 			return getAt(priorFp,row.first,0.) != getAt(current,row.first,0.);
 		});
-		if (primaryChange || labor+coalition > 0 || partyRatesChanged ||
+		if (primaryChange || labor+coalition > 0 || partyRatesChanged || (exclusions && exclusions->changes.contains(s)) ||
 			account.transferOddsMultiplier != 1. || !account.districtFlowOdds.empty()) {
 			if (emergingPrincipal) result->rates[EmergingIndIndex] = result->rates.at(run.indPartyIndex);
 			saved.assign(result->rates.begin(),result->rates.end());
@@ -5465,6 +5482,13 @@ void SimulationIteration::countSeatPreferences(int seatIndex, double mergedIndep
 			bool const secondary = party == secondaryIndependent;
 			double rate = savedRate(party).value_or(party == run.indPartyIndex ? liveIndependentRate : othersRate);
 			if (party == OthersIndex || secondary) rate = groupedOthersRate;
+			// Where the FP/TPP account supplied rates it has already used this
+			// evidence. For other districts update the starting source rates here.
+			if (preferenceElection->exclusions &&
+				(seatIndex>=int(classicTppContributions.size()) || !classicTppContributions[seatIndex].used)) {
+				int opponent=getAt(shares,roles.liberal,0.)>0 ? roles.liberal : roles.national.value_or(roles.liberal);
+				rate=preferenceElection->exclusions->classic(seatIndex,party,{roles.labor,opponent},rate);
+			}
 			bool const confirmedIndependent = (secondaryIndependent && party == principal) ||
 				(twoConfiguredIndependents && (party == run.indPartyIndex || party == EmergingIndIndex));
 			int const consistency = secondary ? 0 : getAt(partyConsistencies, party, 1);
