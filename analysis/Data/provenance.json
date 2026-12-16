@@ -4,7 +4,7 @@
   "folder": ".",
   "description": "Authored polling, election, modelling and seat-analysis inputs.",
   "created_at_utc": "2026-07-23T23:19:50Z",
-  "updated_at_utc": "2026-12-11T09:41:10Z",
+  "updated_at_utc": "2026-12-15T23:31:31Z",
   "categories": {
     "election_catalogue": {
       "description": "Known elections and their polling periods.",
@@ -88,17 +88,17 @@
         "poll-data-*.csv"
       ],
       "exclude_patterns": [],
-      "semantic_revision": 122,
+      "semantic_revision": 125,
       "files": {
         "poll-data-fed.csv": {
-          "sha256": "69542aefa4df2008c469e81d061792be0e147f119aec9ebcf49debda6d67399a",
-          "size_bytes": 288142,
-          "recorded_mtime_utc": "2026-12-07T13:30:22.406066Z"
+          "sha256": "a817849e0d077e0d7071115166a8a6a9dafe460f3600c255d48b89ffb3ddc955",
+          "size_bytes": 288346,
+          "recorded_mtime_utc": "2026-12-15T23:22:19.501047Z"
         },
         "poll-data-nsw.csv": {
-          "sha256": "b534f7984acb2e6a5779ca1dfdef786c8500d030a34438150e706ca174bbe2e0",
-          "size_bytes": 27563,
-          "recorded_mtime_utc": "2026-12-11T09:37:34.943100Z"
+          "sha256": "9f62b108a788ad50801b6b39f401453e7df41d04b1b167c88cfae1ce9a3273ff",
+          "size_bytes": 27562,
+          "recorded_mtime_utc": "2026-12-15T23:29:55.265923Z"
         },
         "poll-data-qld.csv": {
           "sha256": "138e31cb921bdc63a8f1f403cbe397e171fd15cdd874290e289c03367b0e2a13",
@@ -2914,9 +2914,93 @@
             "parties": [],
             "stages": []
           }
+        },
+        {
+          "id": "20261213T102247Z-new_polling-raw-poll-data-ce0f1b5d",
+          "recorded_at_utc": "2026-12-13T10:22:47Z",
+          "change_type": "new_polling",
+          "magnitude": "data-modifying",
+          "affects_outputs": true,
+          "semantic_revision": 123,
+          "provenance_revision": 123,
+          "summary": "Newspoll",
+          "files": [
+            "poll-data-fed.csv"
+          ],
+          "scope": {
+            "all": false,
+            "elections": [
+              "2028fed"
+            ],
+            "parties": [],
+            "stages": []
+          }
+        },
+        {
+          "id": "20261214T070456Z-new_polling-raw-poll-data-59c304b0",
+          "recorded_at_utc": "2026-12-14T07:04:56Z",
+          "change_type": "new_polling",
+          "magnitude": "data-modifying",
+          "affects_outputs": true,
+          "semantic_revision": 124,
+          "provenance_revision": 124,
+          "summary": "Morgan Poll",
+          "files": [
+            "poll-data-fed.csv"
+          ],
+          "scope": {
+            "all": false,
+            "elections": [
+              "2028fed"
+            ],
+            "parties": [],
+            "stages": []
+          }
+        },
+        {
+          "id": "20261215T232303Z-new_polling-raw-poll-data-e6d70f0d",
+          "recorded_at_utc": "2026-12-15T23:23:03Z",
+          "change_type": "new_polling",
+          "magnitude": "data-modifying",
+          "affects_outputs": true,
+          "semantic_revision": 125,
+          "provenance_revision": 125,
+          "summary": "2028fed",
+          "files": [
+            "poll-data-fed.csv"
+          ],
+          "scope": {
+            "all": false,
+            "elections": [
+              "2028fed"
+            ],
+            "parties": [],
+            "stages": []
+          }
+        },
+        {
+          "id": "20261215T233131Z-correction-raw-poll-data-d51644e7",
+          "recorded_at_utc": "2026-12-15T23:31:31Z",
+          "change_type": "correction",
+          "magnitude": "negligible",
+          "affects_outputs": false,
+          "semantic_revision": 125,
+          "provenance_revision": 125,
+          "summary": "Add reported ALP TPP. Only relevant for reporting, will just update next time further NSW data is added.",
+          "files": [
+            "poll-data-nsw.csv"
+          ],
+          "scope": {
+            "all": false,
+            "elections": [
+              "2027nsw"
+            ],
+            "parties": [],
+            "stages": []
+          }
         }
       ],
-      "provenance_revision": 122
+      "provenance_revision": 125
     },
     "poll_model_configuration": {
       "description": "Party coverage, discontinuities and sampling settings used by fp_model.py.",

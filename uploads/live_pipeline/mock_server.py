@@ -99,20 +99,30 @@ class MockServer:
             if fingerprint(self.packages[key]) != sha:
                 return 409, {'error': 'Forecast identity is already immutable'}
         else:
-            source = source_observation(payload['forecast'])
+            metadata = payload['forecast']
+            source = source_observation(metadata)
+            parent = metadata.get('revises_forecast_id')
             if source:
-                for (stored_run, stored_id), previous in self.packages.items():
-                    if stored_run == run and source_observation(previous['forecast']) == source:
-                        return 409, {'detail': 'Feed observation already published.', 'existing_forecast_id': stored_id}
+                prior = max((i for (r, i), body in self.packages.items()
+                             if r == run and source_observation(body['forecast']) == source), default=None)
+                if prior and (prior != parent or
+                        self.packages[run, prior]['forecast']['input_revision'] == metadata['input_revision']):
+                    return 409, {'detail': 'Feed observation already published.', 'existing_forecast_id': prior}
+                if parent and not prior:
+                    return 400, {'detail': 'Missing original forecast.'}
             self.completed.pop(run, None)
             self.packages[key] = payload
             self.receipts[key] = {'run_id': run, 'forecast_id': forecast, 'sha256': sha, 'published_at': utc()}
         newest = self.latest.get(run)
-        # Source observations advance monotonically within a run. The forecast
-        # sequence resolves distinct observations sharing the same source time.
-        if not payload['forecast'].get('origin') and (newest is None or (instant(payload['forecast']['source_time'], payload['run']['timezone']), forecast) > (
-                instant(self.packages[run, newest]['forecast']['source_time'], payload['run']['timezone']), newest)):
+        # The effective time orders history, while the original feed clock
+        # above still protects against duplicate observations.
+        def point(identity):
+            metadata = self.packages[run, identity]['forecast']
+            return metadata.get('forecast_time', metadata['source_time'])
+        zone = payload['run']['timezone']
+        if not payload['forecast'].get('origin') and (newest is None or
+                (instant(point(forecast), zone), forecast) > (instant(point(newest), zone), newest)):
             self.latest[run] = forecast
         newest = self.latest.get(run)
         return 200, dict(self.receipts[key], latest_forecast_id=newest,
-                        latest_source_time=self.packages[run, newest]['forecast']['source_time'] if newest else None)
+                        latest_source_time=point(newest) if newest else None)

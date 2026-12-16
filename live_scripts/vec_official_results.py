@@ -15,6 +15,54 @@ from vec_distribution_reader import district_page, distribution_from_page, repor
 
 FORECAST_READER = 'published-piles-5'
 
+# These disputed Labor–Liberal splits balance to the formal vote. Withhold
+# only the exact figures reviewed, keeping the separate Greens–Liberal
+# distributions. Each UTC instant records when the operator put the count
+# on hold. The original VEC observation stays available to earlier replays.
+TPP_HOLDS = {
+    2026: {
+        # Labor would receive only 4,790 preferences from 19,330 other
+        # ballots, including 12,448 Greens first preferences.
+        'Prahran': ('2026-12-14T06:59:00.000000+00:00',
+                    {'HOPPER, Meghan': 9930, 'WESTAWAY, Rachel': 30826}),
+        # At three candidates Labor held 11,419 votes. The reported TPP
+        # implies only 3,439 of the Greens pile of 19,653 prefer Labor to
+        # Liberal. Leave the direction of any correction to the VEC.
+        'Pascoe Vale': ('2026-12-15T08:45:40.212387+00:00',
+                        {'CIANFLONE, Anthony': 14858, 'TAGGAR, Rohit': 29973}),
+    },
+}
+
+
+def apply_tpp_holds(history, holds):
+    """Withdraw only a disputed split from its review time, retaining the source history."""
+    for district, (since, disputed) in holds.items():
+        changes = history.get(district, [])
+        if not changes:
+            continue
+        # All collector timestamps use the same UTC format. A review between
+        # sweeps adds a dated forecast revision so earlier replays can still
+        # reproduce what was known before the review.
+        accepted = []
+        for index, entry in enumerate(changes):
+            result = entry['result']
+            if not result or result.get('tpp') != disputed:
+                # If the VEC itself removes the disputed count later, the
+                # forecast already has that state. Avoid a second revision.
+                if not accepted or accepted[-1]['result'] != result:
+                    accepted.append(entry)
+                continue
+            if entry['available_at'] < since:
+                accepted.append(entry)
+                if index + 1 < len(changes) and changes[index + 1]['available_at'] <= since:
+                    continue
+            # A corrected count qualifies normally, even with the same total.
+            # A later repeat of the suspect split cannot override the hold.
+            revised = {key: value for key, value in result.items() if key != 'tpp'}
+            if not accepted or accepted[-1]['result'] != revised:
+                accepted.append({'available_at': max(since, entry['available_at']), 'result': revised})
+        history[district] = accepted
+
 
 def forecast_facts(result):
     fp = result['first_preferences']
@@ -138,6 +186,11 @@ def publish_official_results(archive, year, rebuild=False):
             db.execute('INSERT INTO forecast_facts VALUES (?,?)', (row['id'], json.dumps(observation, sort_keys=True)))
     path = archive.folder / 'official-district-results.json'
     revision = str(db.execute('SELECT coalesce(max(revision),0) FROM forecast_facts').fetchone()[0])
+    # Review decisions change the forecast input even between VEC deliveries.
+    # Keep the archived pages and extracted facts intact for later inspection.
+    holds = TPP_HOLDS.get(year, {})
+    if holds:
+        revision += ':' + json.dumps(holds, sort_keys=True)
     # Mark the revision delivered only after the atomic replacement succeeds.
     # A locked file or an exit after the database commit can then be recovered
     # on the next sweep, even with unchanged source pages.
@@ -205,6 +258,7 @@ def publish_official_results(archive, year, rebuild=False):
         changes = history.setdefault(seat, [])
         if not changes or changes[-1]['result'] != current:
             changes.append({'available_at': row['seen'], 'result': current})
+    apply_tpp_holds(history, holds)
     if not history and not path.exists():
         archive.set('forecast_empty', revision)
         archive.set('forecast_reader', FORECAST_READER)

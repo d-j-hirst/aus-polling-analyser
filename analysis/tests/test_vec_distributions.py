@@ -1,6 +1,7 @@
 """Exercise district discovery, transfer accounting and replay history with small local pages."""
 
 from contextlib import closing, redirect_stdout
+from datetime import datetime, timedelta
 import gzip
 import json
 from io import StringIO
@@ -9,12 +10,13 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'live_scripts'))
 import vec_distributions as vec
 from vec_distribution_reader import read_distribution, UnrecognisedDistribution
-from vec_official_results import combined_facts, forecast_facts
+from vec_official_results import TPP_HOLDS, combined_facts, forecast_facts
 
 
 def district_check(site, name, url):
@@ -42,6 +44,73 @@ def tpp_overview(first, second, heading='Two-party-preferred vote', candidate='C
             f'<tr><td>B</td><td>The Nationals</td><td>{first}</td><td></td></tr>'
             f'<tr><td>{candidate}</td><td>Australian Labor Party</td><td>{second}</td><td></td></tr>'
             '</table>').encode()
+
+
+class DistributionScheduleTests(unittest.TestCase):
+    first = datetime(2026, 12, 13, 9, 5, tzinfo=ZoneInfo('Australia/Melbourne'))
+
+    def test_hourly_windows_and_late_checks(self):
+        first = self.first
+        self.assertEqual(vec.next_sweep_slot(first - timedelta(seconds=1), None), first)
+        last = None
+        for hour in range(14):
+            due = first + timedelta(hours=hour)
+            self.assertEqual(vec.next_sweep_slot(due, last), due)
+            self.assertEqual(vec.next_sweep_slot(due + timedelta(minutes=15), last), due)
+            following = due + timedelta(hours=1) if hour < 13 else first + timedelta(days=1)
+            self.assertEqual(vec.next_sweep_slot(due + timedelta(minutes=4), due), following)
+            last = due
+        # Missed several checks, then woke after the evening window.
+        self.assertEqual(vec.next_sweep_slot(first.replace(hour=23), first), first + timedelta(days=1))
+
+    def test_missed_hours_do_not_queue_and_finish_time_does_not_move_next_check(self):
+        first = self.first
+        with TemporaryDirectory() as folder, redirect_stdout(StringIO()) as output:
+            stop = Path(folder) / 'stop.request'
+            with patch.object(vec, 'datetime', wraps=datetime) as clock, patch.object(vec, 'wait_until') as wait:
+                clock.now.side_effect = [first.replace(hour=15, minute=18), first.replace(hour=15, minute=22),
+                                         first.replace(hour=23, minute=10)]
+                wait.side_effect = [True, False]
+                due = vec.wait_for_slot(first, stop)
+                self.assertEqual(due, first.replace(hour=15))
+                self.assertIsNone(vec.wait_for_slot(due, stop))
+                self.assertIn('2026-12-13 16:05 AEDT', output.getvalue())
+                self.assertIn('2026-12-14 09:05 AEDT', output.getvalue())
+
+    def test_restart_credits_legacy_check_and_saves_completed_slot(self):
+        args = SimpleNamespace(year=2026, watch=True, interval=None, district=None)
+        with TemporaryDirectory() as folder, redirect_stdout(StringIO()):
+            stop = Path(folder) / 'stop.request'
+            archive = vec.Archive(Path(folder))
+            with closing(archive.db), patch.object(vec, 'publish_official_results'), patch.object(vec, 'sweep') as sweep:
+                archive.db.execute('INSERT INTO sources(url, checked) VALUES (?, ?)',
+                                   (vec.INDEX[2026], '2026-12-13T06:18:22+00:00'))
+                _, last = vec.previous_sweep(archive, None)
+                self.assertEqual(vec.next_sweep_slot(self.first.replace(hour=17, minute=35), last),
+                                 self.first.replace(hour=18))
+                with patch.object(vec, 'wait_for_slot', side_effect=[self.first.replace(hour=18), None]):
+                    self.assertEqual(vec.collect(SimpleNamespace(archive=archive), args, stop), 0)
+                sweep.assert_called_once()
+                self.assertEqual(vec.previous_sweep(archive, None)[1], self.first.replace(hour=18))
+                self.assertIsNone(vec.previous_sweep(archive, ['Eureka'])[1])
+
+    def test_stop_during_wait_and_manual_sweep(self):
+        args = SimpleNamespace(year=2026, watch=False, interval=None, district=None)
+        with TemporaryDirectory() as folder, redirect_stdout(StringIO()):
+            stop = Path(folder) / 'stop.request'
+            site = Mock()
+            with patch.object(vec, 'publish_official_results'), patch.object(vec, 'sweep', return_value=0) as sweep:
+                self.assertEqual(vec.collect(site, args, stop), 0)
+                sweep.assert_called_once()
+                args.watch = True
+                with patch.object(vec, 'previous_sweep', return_value=('key', self.first)), \
+                        patch.object(vec, 'datetime', wraps=datetime) as clock, \
+                        patch.object(vec.time, 'time', return_value=self.first.timestamp()), \
+                        patch.object(vec.time, 'sleep', side_effect=lambda delay: stop.touch()):
+                    clock.now.return_value = self.first
+                    self.assertEqual(vec.collect(site, args, stop), 0)
+                sweep.assert_called_once()
+                self.assertFalse(stop.exists())
 
 
 class VecDistributionTests(unittest.TestCase):
@@ -160,6 +229,44 @@ class VecDistributionTests(unittest.TestCase):
                 before = path.read_bytes()
                 vec.publish_official_results(archive, 2026, rebuild=True)
                 self.assertEqual(path.read_bytes(),before)
+
+    def test_review_withdraws_one_tpp_between_sweeps_and_accepts_a_correction(self):
+        with TemporaryDirectory() as temp:
+            archive = vec.Archive(Path(temp))
+            with closing(archive.db):
+                path = archive.folder / 'official-district-results.json'
+                def receive(role, body, at):
+                    url = vec.SITE + '/results/' + role
+                    response = SimpleNamespace(url=url, status_code=200, content=body,
+                                               headers={'Content-Type': 'text/html'})
+                    with patch.object(vec, 'now', return_value=at):
+                        archive.record(url, 'Example', role, response, None)
+                    vec.publish_official_results(archive, 2026)
+
+                def history():
+                    return json.loads(path.read_bytes())['districts']['Example']
+
+                receive('distribution', table(), '2026-12-14T05:00:00.000000+00:00')
+                receive('district', tpp_overview(7, 4), '2026-12-14T06:00:00.000000+00:00')
+                original = history()
+                held_at = '2026-12-14T06:59:00.000000+00:00'
+                disputed = {'B': 7, 'C': 4}
+                self.assertEqual(original[-1]['result']['tpp'], disputed)
+                with patch.dict(TPP_HOLDS, {2026: {'Example': (held_at, disputed)}}):
+                    # No new page arrives when the operator flags the count.
+                    vec.publish_official_results(archive, 2026)
+                    held = history()
+                    self.assertEqual(held[:-1], original)
+                    self.assertEqual(held[-1], {'available_at': held_at, 'result': original[0]['result']})
+                    receive('district', tpp_overview(0, 0), '2026-12-14T07:00:00.000000+00:00')
+                    self.assertEqual(history(), held)
+                    receive('district', tpp_overview(8, 3), '2026-12-14T08:00:00.000000+00:00')
+                    self.assertEqual(history()[-1]['result']['tpp'], {'B': 8, 'C': 3})
+                    receive('district', tpp_overview(7, 4), '2026-12-14T09:00:00.000000+00:00')
+                    self.assertEqual(history()[-1]['result'], original[0]['result'])
+                    before = path.read_bytes()
+                    vec.publish_official_results(archive, 2026, rebuild=True)
+                    self.assertEqual(path.read_bytes(), before)
 
     def test_tpp_notices_track_candidate_counts_across_restarts(self):
         source = {'resolved': vec.INDEX[2026] + '/example', 'checked': '2026-12-11T01:00:00+00:00'}
@@ -336,6 +443,54 @@ class VecDistributionTests(unittest.TestCase):
             read_distribution((base + count_table('Preferred votes') + member).encode(), 'Example')
         finished = body + '<p>We have finished the preference distribution for this district.</p></section>'
         self.assertEqual(read_distribution(finished.encode(), 'Example')['final_tcp'], {'A': 8, 'B': 2})
+
+    def test_distribution_notices_compare_figures_across_page_variants_and_restarts(self):
+        url = vec.INDEX[2026] + '/results-by-district/Example-District-results'
+        detail = url + '/example-results-distribution'
+        overview = b'''<h1>Example District</h1><h2>Preference distribution results</h2>
+            <table><tr><th>Candidate</th><th>Party</th><th>1st pref. votes</th><th>% votes</th></tr>
+            <tr><td>A</td><td>P</td><td>5</td><td></td></tr>
+            <tr><td>B</td><td>Q</td><td>4</td><td></td></tr>
+            <tr><td>C</td><td>R</td><td>2</td><td></td></tr></table>
+            <table><tr><th>Candidate</th><th>Party</th><th>Votes after distribution</th><th>% votes</th></tr>
+            <tr><td>A</td><td>P</td><td>5</td><td></td></tr>
+            <tr><td>B</td><td>Q</td><td>6</td><td></td></tr></table>'''
+        revised = table().replace(b'>0</td><td>2<', b'>1</td><td>1<').replace(
+            b'>5</td><td>6<', b'>6</td><td>5<')
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            def check(summary, distribution):
+                archive = vec.Archive(root)
+                with closing(archive.db), redirect_stdout(StringIO()) as console:
+                    site = vec.Website(archive, spacing=0)
+                    site.session.get = Mock(side_effect=[
+                        SimpleNamespace(status_code=200, url=location, content=body, is_redirect=False,
+                                        headers={'Content-Type': 'text/html'})
+                        for location, body in [(url, summary), (detail, distribution)]])
+                    self.assertTrue(district_check(site, 'Example', url).readable)
+                    vec.publish_official_results(archive, 2026)
+                    return console.getvalue()
+
+            initial = check(overview, table())
+            self.assertIn('district overview, 2 published candidate piles', initial)
+            self.assertIn('detailed distribution, 1 verified exclusions', initial)
+            path = root / 'official-district-results.json'
+            original = path.read_bytes()
+            meta = b'<meta property="og:url" content="example-district-results">'
+            self.assertEqual(check(meta + overview, meta + table()), '')
+            self.assertEqual(check(overview, table()), '')
+            self.assertEqual(path.read_bytes(), original)
+            for kind in ('parsed', 'summaries'):
+                self.assertEqual(len(list((root / kind / 'Example').glob('*.json'))), 2)
+
+            # Same total and exclusion count, but a different allocation and
+            # then a return to the exact bytes of the original table.
+            for body in (revised, table()):
+                output = check(overview, body)
+                self.assertEqual(output.count('11 formal votes'), 1)
+                self.assertIn('detailed distribution', output)
+            self.assertEqual(check(overview, table()), '')
 
     def test_probe_revisions_restart_and_offline_reparse(self):
         with TemporaryDirectory() as folder:

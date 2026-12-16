@@ -1,13 +1,43 @@
 """Define reader-facing counting days and retain their last published reports.
 
-Feed timestamps still use the election's timezone. Daily commentary instead
-uses Sydney's clock by default: a day runs from 5 am to the next 5 am. These
-are editorial boundaries, not changes to votes or forecast calculations.
+Feed timestamps use the election's timezone. Live revisions can include newer
+results from another source. Use the time of that forecast for comparisons
+and the reader's reporting day (5 am to 5 am Sydney time by default).
 """
 from datetime import datetime, timedelta, time
 
 from .storage import atomic, read
 from .timezones import ZoneInfo
+
+
+def forecast_time(numerical, previous, config):
+    """Date a live update that the commission feed clock cannot distinguish.
+
+    Normally the timestamp on the feed dates the forecast. A distribution,
+    notional TPP or model revision can trigger a new calculation on the same
+    feed. Use the saved cutoff at which its inputs were taken, even if the
+    publisher starts hours later. A delayed new feed can itself be older than
+    this cutoff. Keep using the calculation clock until the feed catches up.
+
+    The original timestamp and fingerprint still identify the feed for retries.
+    Historical replays always use their original election clock.
+    """
+    if config['kind'] != 'live' or numerical.get('origin') or not numerical['source_time']:
+        return None
+    from .comparisons import instant
+    feed = instant(numerical['source_time'], config['timezone'])
+    last = (instant(previous['source_time'], config['timezone'])
+            if previous and previous.get('source_time') else None)
+    delayed = previous and previous.get('forecast_time') and feed <= last
+    if not numerical.get('revises_forecast_id') and not delayed:
+        return None
+    # Earlier handoffs may only have a completion time. Both stored clocks
+    # are UTC, including completion strings saved without an explicit offset.
+    cutoff = numerical.get('preference_evidence_through')
+    observed = instant(cutoff or numerical['completed_at'], 'UTC')
+    if last and observed <= last:
+        observed = max(observed, instant(numerical['completed_at'], 'UTC'))
+    return observed.isoformat() if observed > feed else None
 
 
 def schedule(config):

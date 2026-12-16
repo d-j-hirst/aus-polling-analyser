@@ -77,6 +77,14 @@ def median_seats(report):
     return medians
 
 
+def on_forecast_timeline(summary):
+    """Date comparisons by the update readers saw. Leave the saved feed time
+    intact for matching booths to files and verifying the original upload."""
+    if summary.get('forecast_time'):
+        return dict(summary, source_time=summary['forecast_time'])
+    return summary
+
+
 def comparison_summary(package):
     """Recover missing comparative evidence from the original forecast and
     its own capture when an older summary is selected. Released files stay frozen."""
@@ -99,7 +107,7 @@ def comparison_summary(package):
             context = simulation_context(numerical, package.parent.parent, saved['statewide']['medianSeats'])
             for key, value in context.items():
                 saved.setdefault(key, value)
-    return saved
+    return on_forecast_timeline(saved)
 
 
 def summary(numerical, run_folder=None):

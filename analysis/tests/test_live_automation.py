@@ -2985,6 +2985,58 @@ class AutomationTests(unittest.TestCase):
                 self.assertTrue(state['forecasts'][first.name]['accepted'])
         self.assertEqual(server.submit.call_count, 6)
 
+    def test_live_independent_results_use_the_frozen_cutoff_across_days_and_restarts(self):
+        atomic(self.root/'run.json', dict(config(), kind='live', timezone='Australia/Melbourne'))
+        self.origin()
+        feed = '2026-03-22T21:00:03'
+        first = put(self.root, numerical(source=feed, complete='2026-03-22T10:04:45'))
+        morning = put(self.root, dict(numerical('f00000002', feed, complete='2026-03-22T22:09:10'),
+            revises_forecast_id=first.name, input_revision='distribution',
+            preference_evidence_through='2026-03-22T22:07:00.125Z'))
+        with closing(Processor(self.root)) as worker:
+            worker.tick()
+        original = read(first/'publication.json')
+        revised = read(morning/'publication.json')
+        self.assertNotIn('forecast_time', original['forecast'])
+        self.assertEqual(original['forecast']['source_time'], revised['forecast']['source_time'])
+        self.assertEqual(revised['forecast']['forecast_time'], '2026-03-22T22:07:00.125000+00:00')
+        self.assertEqual(revised['comparisons']['today']['report_date'], '2026-03-23')
+        self.assertEqual(revised['comparisons']['previous']['actual_seconds'], 43617.125)
+        self.assertEqual(revised['retained_reports']['yesterday']['source_forecast_id'], first.name)
+
+        # Recreate a missing marker and publish a second independent update
+        # before the delayed 2 pm feed arrives. Ordinary timing then resumes.
+        (morning/'ready-publication.json').unlink()
+        afternoon = put(self.root, dict(numerical('f00000003', feed, complete='2026-03-23T03:04:00'),
+            revises_forecast_id=morning.name, input_revision='notional-tpp',
+            preference_evidence_through='2026-03-23T03:02:48Z'))
+        delayed = put(self.root, dict(numerical('f00000004', '2026-03-23T14:00:02', complete='2026-03-23T03:06:00'),
+            input_revision='notional-tpp', preference_evidence_through='2026-03-23T03:04:40Z'))
+        normal = put(self.root, dict(numerical('f00000005', '2026-03-23T15:00:02', complete='2026-03-23T04:04:00'),
+            input_revision='notional-tpp', preference_evidence_through='2026-03-23T04:02:48Z'))
+        with closing(Processor(self.root)) as worker:
+            worker.tick()
+        self.assertEqual(read(morning/'ready-publication.json')['sha256'], fingerprint(revised))
+        later = read(afternoon/'publication.json')
+        self.assertEqual(later['comparisons']['3h']['reference_forecast_id'], morning.name)
+        self.assertEqual(later['comparisons']['previous']['reference_source_time'], revised['forecast']['forecast_time'])
+        self.assertEqual(later['comparisons']['previous']['count_activity']['changed_votes'], 0)
+        late = read(delayed/'publication.json')
+        self.assertEqual(late['forecast']['forecast_time'], '2026-03-23T03:04:40+00:00')
+        self.assertEqual(late['comparisons']['previous']['actual_seconds'], 112)
+        following = read(normal/'publication.json')
+        self.assertNotIn('forecast_time', following['forecast'])
+        self.assertEqual(following['comparisons']['previous']['reference_forecast_id'], delayed.name)
+        with MockServer() as backend:
+            queue = UploadQueue(self.root, {})
+            client = Server(backend.url, 'fictional@example.invalid', 'test-only')
+            state = queue.tick_destination('local', client)
+            self.assertEqual(state['latest_forecast_id'], normal.name)
+            self.assertTrue(all(state['forecasts'][f'f{i:08}']['accepted'] for i in range(1,6)))
+            self.assertEqual(state['forecasts'][afternoon.name]['source_time'], original['forecast']['source_time'])
+            self.assertEqual(state['forecasts'][afternoon.name]['receipt']['latest_source_time'],
+                             later['forecast']['forecast_time'])
+
     def test_same_feed_highlights_explain_the_larger_three_candidate_count_used(self):
         self.origin()
         first = put(self.root, numerical())

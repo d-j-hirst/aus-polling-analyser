@@ -2,7 +2,7 @@
 
 import argparse
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import gzip
 import hashlib
@@ -13,6 +13,7 @@ import sqlite3
 import sys
 import time
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit
+from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 import requests
@@ -98,6 +99,16 @@ def distribution_links(body, url, attachments=False):
     return links
 
 
+def distribution_figures(result):
+    """Compare the count, ignoring page metadata, reader versions and wording."""
+    # The formal total and number of exclusions can both stay fixed while
+    # votes move between candidates. Each verified set of holdings, together
+    # with the one before it, identifies the transfer in that round.
+    stages = [(row['excluded'], row['totals']) for row in result.get('rounds', [])]
+    return (result['first_preferences'], result.get('reported_piles'), stages,
+            result.get('pending_transfer'), result['final_tcp'], result.get('elected'))
+
+
 class Archive:
     """Keep immutable source bytes and each change of publication state.
 
@@ -159,9 +170,14 @@ class Archive:
                                 (seen, district, role, url, resolved, status, digest, mime, modified))
             self.db.execute('INSERT OR REPLACE INTO sources VALUES (?,?,?,?,?,?,?,?)',
                             (url, status, digest, resolved, mime, etag, modified, seen))
-        return self.db.execute('SELECT * FROM sources WHERE url=?', (url,)).fetchone()
+        # Keep the preceding page identity for this fetch only. The existing
+        # HTTP cache also gives us this comparison on the first sweep after
+        # a restart, independently for the overview and the detailed table.
+        previous_hash = previous['hash'] if previous else None
+        return self.db.execute('SELECT *, ? AS previous_hash FROM sources WHERE url=?',
+                               (previous_hash, url)).fetchone()
 
-    def decode(self, source, district, body):
+    def decode(self, source, district, body, *, announce=True):
         # Each extracted result points back to its exact source. A reader
         # upgrade can regenerate these derivatives offline from the raw files.
         result = read_distribution(body, district, source['mime'])
@@ -169,13 +185,37 @@ class Archive:
         out = self.folder / kind / district / (source['hash'] + '.json')
         result.update(source_url=source['resolved'], source_sha256=source['hash'])
         data = (json.dumps(result, indent=2, ensure_ascii=False) + '\n').encode()
+        # The VEC sometimes changes only the case of URLs in the HTML.
+        # Archive every version, but announce only new or revised figures,
+        # including a genuine return to an earlier, already archived result.
+        show_update = announce and self.figures_changed(source, result, out)
         if not out.exists() or out.read_bytes() != data:
             write_complete(out, data)
-            detail = (f"{len(result['rounds'])} verified exclusions" if kind == 'parsed' else
-                      f"{len(result['reported_piles'])} published candidate piles" if 'reported_piles' in result
-                      else 'completed FP recheck')
+        if show_update:
+            if kind == 'parsed':
+                detail = f"detailed distribution, {len(result['rounds'])} verified exclusions"
+            elif 'reported_piles' in result:
+                detail = f"district overview, {len(result['reported_piles'])} published candidate piles"
+            else:
+                detail = 'completed FP recheck'
             print(f"{district}: {result['formal_votes']:,} formal votes, {detail}.", flush=True)
         return result
+
+    @staticmethod
+    def figures_changed(source, result, out):
+        """Check the last extraction at this URL before saving the new one."""
+        previous = source['previous_hash']
+        if not previous:
+            return True
+        if previous == source['hash']:
+            return not out.exists()
+        try:
+            earlier = json.loads(out.with_name(previous + '.json').read_bytes())
+            return distribution_figures(earlier) != distribution_figures(result)
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
+            # A placeholder, a different publication format or an unreadable
+            # older extraction provides no reliable comparison. Show the count.
+            return True
 
 
 class Backoff(Exception):
@@ -387,7 +427,7 @@ def reparse(archive):
         if row['role'] == 'district' and not has_inline_distribution(body):
             continue
         try:
-            archive.decode(row, row['district'], body)
+            archive.decode(row, row['district'], body, announce=False)
         except EmptyDistribution:
             # A placeholder is a valid archived observation before any round.
             continue
@@ -395,6 +435,93 @@ def reparse(archive):
             issues += 1
             print(f"{row['district']}: {row['hash']} needs review ({issue})")
     return issues
+
+
+def next_sweep_slot(current, last):
+    """Return the latest missed check or the next scheduled one, in Melbourne time."""
+    first = current.replace(hour=9, minute=5, second=0, microsecond=0)
+    if current < first:
+        return first
+    tomorrow = first + timedelta(days=1)
+    # A delayed 22:05 sweep can still start in the 22:00 hour. Never catch
+    # up overnight. After a longer pause one sweep covers all missed updates.
+    if current.hour > 22:
+        return tomorrow
+    slot = first.replace(hour=current.hour)
+    if current < slot:
+        slot -= timedelta(hours=1)
+    if last is None or last < slot:
+        return slot
+    return tomorrow if slot.hour == 22 else slot + timedelta(hours=1)
+
+
+def wait_until(stop_file, deadline, clock):
+    """Keep stop-distributions responsive even during the overnight wait."""
+    while not stop_file.exists():
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return True
+        time.sleep(min(2, remaining))
+    return False
+
+
+def previous_sweep(archive, districts):
+    """Recover the last scheduled start for this watch, including across restarts."""
+    # A targeted watch must not prevent a later statewide check.
+    key = 'last_scheduled_sweep'
+    if districts:
+        key += ':' + ','.join(sorted({name.casefold() for name in districts}))
+    saved = archive.setting(key, '')
+    if not saved and not districts:
+        # The previous watcher recorded when it checked the index, but did
+        # not save clock slots. Credit its most recent check on transition.
+        row = archive.db.execute('SELECT checked FROM sources WHERE url=?', (INDEX[2026],)).fetchone()
+        saved = row[0] if row else ''
+    return key, datetime.fromisoformat(saved) if saved else None
+
+
+def wait_for_slot(last, stop_file):
+    """Recheck Melbourne time on waking, including after the computer sleeps."""
+    zone = ZoneInfo('Australia/Melbourne')
+    while not stop_file.exists():
+        current = datetime.now(zone)
+        slot = next_sweep_slot(current, last)
+        if slot <= current:
+            return slot
+        print(f'Next VEC website check: {slot:%Y-%m-%d %H:%M %Z}.', flush=True)
+        if not wait_until(stop_file, slot.timestamp(), time.time):
+            break
+    return None
+
+
+def collect(site, args, stop_file):
+    """Run one immediate sweep, a regular interval watch or the 2026 post-count schedule."""
+    scheduled = args.watch and args.year == 2026 and args.interval is None
+    if scheduled:
+        key, last = previous_sweep(site.archive, args.district)
+    while not stop_file.exists():
+        if scheduled:
+            last = wait_for_slot(last, stop_file)
+            if last is None:
+                break
+        delay = 0 if scheduled else (args.interval or 300)
+        try:
+            publish_official_results(site.archive, args.year)
+            errors = sweep(site, args.year, args)
+            if scheduled:
+                site.archive.set(key, last.isoformat())
+        except (Backoff, requests.RequestException, ValueError, OSError) as exc:
+            print(f'Check incomplete: {exc}', flush=True)
+            errors = 1
+            if isinstance(exc, Backoff):
+                delay = max(delay, exc.seconds)
+        if not args.watch:
+            return int(bool(errors))
+        if delay and not wait_until(stop_file, time.monotonic() + delay, time.monotonic):
+            break
+    stop_file.unlink(missing_ok=True)
+    print('Stopped at operator request.', flush=True)
+    return 0
 
 
 def main():
@@ -405,12 +532,14 @@ def main():
     scope.add_argument('--district', action='append', help='check only this district (repeatable)')
     scope.add_argument('--all-districts', action='store_true', help='include every district from the first sweep')
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--watch', action='store_true')
+    mode.add_argument('--watch', action='store_true',
+                      help='watch the website (2026 default: hourly 09:05 to 22:05 Melbourne time)')
     mode.add_argument('--stop', action='store_true', help='ask the watcher to stop after its current sweep')
     mode.add_argument('--reparse', action='store_true', help='rebuild extractions from archived sources offline')
-    parser.add_argument('--interval', type=int, default=300, help='seconds between watch sweeps (minimum 60)')
+    parser.add_argument('--interval', type=int,
+                        help='override the schedule and watch around the clock, seconds between sweeps (minimum 60)')
     args = parser.parse_args()
-    if args.interval < 60:
+    if args.interval is not None and args.interval < 60:
         parser.error('--interval must be at least 60')
     if args.reparse and (args.district or args.all_districts):
         parser.error('--reparse processes the whole local archive for the selected year')
@@ -428,26 +557,7 @@ def main():
                 issues = reparse(archive)
                 publish_official_results(archive, args.year, rebuild=True)
                 return int(bool(issues))
-            site = Website(archive)
-            while True:
-                delay = args.interval
-                try:
-                    publish_official_results(archive, args.year)
-                    errors = sweep(site, args.year, args)
-                except (Backoff, requests.RequestException, ValueError, OSError) as exc:
-                    print(f'Check incomplete: {exc}', flush=True)
-                    errors = 1
-                    if isinstance(exc, Backoff):
-                        delay = max(delay, exc.seconds)
-                if not args.watch:
-                    return int(bool(errors))
-                resume_at = time.monotonic() + delay
-                while not stop_file.exists() and time.monotonic() < resume_at:
-                    time.sleep(min(2, max(0, resume_at - time.monotonic())))
-                if stop_file.exists():
-                    stop_file.unlink(missing_ok=True)
-                    print('Stopped at operator request.', flush=True)
-                    return 0
+            return collect(Website(archive), args, stop_file)
         finally:
             archive.db.close()
 

@@ -205,6 +205,11 @@ class Processor:
                 # explanatory evidence has been fully materialised.
                 evidence = comparisons.evidence(numerical, self.folder)
                 full = comparisons.summary(numerical, self.folder)
+                # Freeze the same clock for history, comparison anchors and
+                # daily reports. A retry must reproduce the original timeline.
+                observed = reporting_days.forecast_time(numerical, summaries[-1] if summaries else None, self.config)
+                if observed:
+                    full['forecast_time'] = observed
                 category_rows = category_deviations.forecast_rows(evidence, numerical['report'], self.vote_type_names.names)
                 if category_rows:
                     full['vote_category_deviations'] = category_rows
@@ -233,6 +238,9 @@ class Processor:
             # actual comparison anchors need all percentile/candidate accounts.
             # Keep that small index in memory and bound the larger summary cache.
             compact = {k: full[k] for k in ('forecast_id', 'source_time', 'input_revision', 'origin')}
+            if full.get('forecast_time'):
+                compact['forecast_time'] = full['forecast_time']
+                compact = comparisons.on_forecast_timeline(compact)
             compact['count_activity_since_previous'] = full.get('count_activity_since_previous', {})
             # Later reports can establish that the commission had previously
             # named different finalists, even when both comparison dates are
@@ -303,6 +311,7 @@ class Processor:
         if (body.get('frozen') is not True or body.get('schema_version') != 1 or
                 body['run'] != public_run(self.config) or forecast['forecast_id'] != folder.name or
                 forecast['source_time'] != source_time or forecast.get('source_fingerprint') != numerical.get('source_fingerprint') or
+                forecast.get('forecast_time') != self.summary_index[folder.name].get('forecast_time') or
                 forecast.get('revises_forecast_id') != numerical.get('revises_forecast_id') or
                 any(forecast[key] != numerical[key] for key in ('input_revision', 'input_fingerprint', 'iterations', 'completed_at'))):
             raise ValueError(f'Frozen publication does not match its numerical handoff at {path}.')
@@ -553,6 +562,8 @@ class Processor:
             if window in results and group.get('seat_call_changes'):
                 results[window] = dict(results[window], seat_call_changes=group['seat_call_changes'])
         summary = self.load_summary(numerical['forecast_id'])
+        if summary.get('forecast_time'):
+            metadata['forecast_time'] = summary['forecast_time']
         report = dict(numerical['report'])
         adjustment_times = {}
         for key in comparisons.VICTORIAN_ADJUSTMENTS:
@@ -575,7 +586,7 @@ class Processor:
         payload['reporting_schedule'] = reporting_days.schedule(self.config)
         if not numerical.get('origin'):
             payload['retained_reports'] = {'yesterday': reporting_days.yesterday(
-                self.folder, numerical, list(self.summary_index.values()), self.config)}
+                self.folder, summary, list(self.summary_index.values()), self.config)}
         atomic(folder/'publication.json', payload)
         atomic(folder/'ready-publication.json', {'schema_version': 1,
                'forecast_id': numerical['forecast_id'], 'sha256': fingerprint(payload)})
